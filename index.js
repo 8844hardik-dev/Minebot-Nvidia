@@ -760,6 +760,7 @@ function extractJsonObject(raw) {
   if (!raw || typeof raw !== "string") return null;
   let text = raw.trim();
   // Strip optional markdown code fences
+  text = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   text = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
   try {
     return JSON.parse(text);
@@ -867,6 +868,8 @@ function buildSystemPrompt(context) {
 function createAiRouter(options) {
   const logger = options.logger;
   const timeoutMs = Number(options.timeoutMs) || 15000;
+  let lastAiError = null;
+  let lastAiProvider = null;
 
   const providers = [
     {
@@ -893,7 +896,7 @@ function createAiRouter(options) {
         { role: "user", content: userMsg },
       ],
       temperature: 0.2,
-      max_tokens: 180,
+      max_tokens: 320,
     };
 
     const controller = new AbortController();
@@ -954,6 +957,8 @@ function createAiRouter(options) {
       const provider = configured[i];
       try {
         const res = await callProvider(provider, systemPrompt, userText, playerName, stateHint);
+        lastAiError = null;
+        lastAiProvider = res.provider + ":" + res.model;
         return Object.assign({ ok: true }, res);
       } catch (err) {
         lastErr = logger.redact(err.message);
@@ -965,7 +970,7 @@ function createAiRouter(options) {
       ok: false,
       reply: "AI abhi temporarily unavailable hai. Follow/Stop/Status kaam karenge.",
       action: { type: "NONE", args: {} },
-      error: lastErr || "All AI providers failed",
+      error: (lastAiError = lastErr || "All AI providers failed"),
     };
   }
 
@@ -975,6 +980,7 @@ function createAiRouter(options) {
       name: p.name,
       model: p.model,
     })),
+    getDiagnostics: () => ({ lastError: lastAiError, lastProvider: lastAiProvider }),
     ALLOWED_ACTIONS,
     ALLOWED_BLOCKS,
     ALLOWED_TOOLS,
@@ -1905,8 +1911,16 @@ const aiRouter = createAiRouter({
   groqModel: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
 });
 
+const mcConfig = {
+  serverName: String(process.env.MC_SERVER_NAME || "Aternos Server").trim().slice(0, 40),
+  host: MC_HOST,
+  port: MC_PORT,
+  version: MC_VERSION,
+  botName: BOT_NAME,
+};
+let manualDisconnect = false;
 let bot = null;
-let mcState = MC_HOST ? "CONNECTING" : "UNCONFIGURED";
+let mcState = mcConfig.host ? "CONNECTING" : "UNCONFIGURED";
 let mcRetries = 0;
 let reconnectTimer = null;
 let shuttingDown = false;
@@ -1966,7 +1980,7 @@ const commandGateway = createCommandGateway({
 
 /* ---------- mineflayer adapter ---------- */
 function scheduleReconnect() {
-  if (shuttingDown || !MC_HOST) return;
+  if (shuttingDown || manualDisconnect || !mcConfig.host) return;
   if (reconnectTimer) clearTimeout(reconnectTimer);
   mcRetries += 1;
   const delayMs = Math.min(Math.pow(2, mcRetries), 64) * 1000;
@@ -1976,22 +1990,22 @@ function scheduleReconnect() {
 }
 
 function connectBot() {
-  if (shuttingDown) return;
-  if (!MC_HOST) {
+  if (shuttingDown || manualDisconnect) return;
+  if (!mcConfig.host) {
     mcState = "UNCONFIGURED";
-    logger.warn("net", "MC_HOST not set. Running dashboard/API only.");
+    logger.warn("net", "MC_HOST not set. Use dashboard Server panel or Render env.");
     return;
   }
 
   mcState = "CONNECTING";
-  logger.info("net", "Connecting to " + MC_HOST + ":" + MC_PORT + " as " + BOT_NAME + " (v" + MC_VERSION + ")");
+  logger.info("net", "Connecting to " + mcConfig.host + ":" + mcConfig.port + " as " + mcConfig.botName + " (v" + mcConfig.version + ")");
 
   try {
     bot = mineflayer.createBot({
-      host: MC_HOST,
-      port: MC_PORT,
-      username: BOT_NAME,
-      version: MC_VERSION || false,
+      host: mcConfig.host,
+      port: mcConfig.port,
+      username: mcConfig.botName,
+      version: mcConfig.version || false,
       auth: "offline",
     });
     bot.loadPlugin(pathfinder);
@@ -2137,13 +2151,17 @@ app.get("/status", auth.requireAuth, apiLimiter, (_req, res) => {
     },
     minecraft: {
       state: mcState,
-      botName: BOT_NAME,
-      hostConfigured: Boolean(MC_HOST),
-      version: MC_VERSION,
+      serverName: mcConfig.serverName,
+      host: mcConfig.host || "",
+      port: mcConfig.port,
+      botName: mcConfig.botName,
+      hostConfigured: Boolean(mcConfig.host),
+      version: mcConfig.version,
       retries: mcRetries,
     },
     ai: {
       providers: aiRouter.getConfiguredProviders(),
+      diagnostics: aiRouter.getDiagnostics(),
     },
     observation: obs,
     task: taskStatus,
@@ -2206,6 +2224,74 @@ app.post("/memory/sync", auth.requireAuth, apiLimiter, async (_req, res) => {
     memory: memory.getStatus(),
     error: result && result.error ? result.error : null,
   });
+});
+
+// Protected live server config & reconnect
+app.post("/server/connect", auth.requireAuth, apiLimiter, (req, res) => {
+  const body = req.body || {};
+  const host = String(body.host || "").trim();
+  const port = Number(body.port) || 25565;
+  const serverName = String(body.serverName || mcConfig.serverName || "Minecraft Server").trim().slice(0, 40);
+  const version = String(body.version || mcConfig.version || "1.20.4").trim().slice(0, 20);
+  const botName = String(body.botName || mcConfig.botName || "AI_Buddy").trim().slice(0, 16);
+
+  if (!host) {
+    return res.status(400).json({ ok: false, error: "Server IP / Host required." });
+  }
+  if (!Number.isFinite(port) || port < 1 || port > 65535) {
+    return res.status(400).json({ ok: false, error: "Valid port (1-65535) required." });
+  }
+
+  mcConfig.serverName = serverName;
+  mcConfig.host = host;
+  mcConfig.port = port;
+  mcConfig.version = version;
+  mcConfig.botName = botName || "AI_Buddy";
+  manualDisconnect = false;
+  mcRetries = 0;
+
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  survivalMonitor.stop();
+  taskManager.cancelTask("server_switch");
+  if (bot) {
+    const oldBot = bot;
+    bot = null;
+    try { oldBot.quit("switching server"); } catch (_err) {}
+  }
+
+  connectBot();
+  return res.json({
+    ok: true,
+    minecraft: {
+      state: mcState,
+      serverName: mcConfig.serverName,
+      host: mcConfig.host,
+      port: mcConfig.port,
+      version: mcConfig.version,
+      botName: mcConfig.botName,
+    },
+  });
+});
+
+app.post("/server/disconnect", auth.requireAuth, apiLimiter, (_req, res) => {
+  manualDisconnect = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  survivalMonitor.stop();
+  taskManager.cancelTask("manual_disconnect");
+  if (bot) {
+    const oldBot = bot;
+    bot = null;
+    try { oldBot.quit("dashboard disconnect"); } catch (_err) {}
+  }
+  mcState = "DISCONNECTED";
+  logger.info("net", "Disconnected by dashboard operator.");
+  return res.json({ ok: true, state: mcState });
 });
 
 // SPA fallback

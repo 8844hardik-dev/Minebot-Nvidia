@@ -5,6 +5,7 @@
   var pollTimer = null;
   var recognition = null;
   var listening = false;
+  var serverFormSeeded = false;
   var THEME_KEY = "ai_buddy_theme";
 
   function $(id) {
@@ -153,6 +154,29 @@
 
     setText("st-mc-state", mc.state || "UNKNOWN");
     setText("st-bot-name", mc.botName || "—");
+    setText("srv-current", mc.host ? ((mc.serverName || "Server") + " · " + mc.host + ":" + mc.port) : "Not set");
+    if (!serverFormSeeded) {
+      if ($("srv-name")) $("srv-name").value = mc.serverName || "";
+      if ($("srv-host")) $("srv-host").value = mc.host || "";
+      if ($("srv-port")) $("srv-port").value = mc.port || 25565;
+      if ($("srv-bot")) $("srv-bot").value = mc.botName || "AI_Buddy";
+      if ($("srv-ver")) $("srv-ver").value = mc.version || "1.20.4";
+      serverFormSeeded = true;
+    }
+
+    var ai = data.ai || {};
+    var diag = ai.diagnostics || {};
+    var aiText = "AI: ";
+    if (!ai.providers || !ai.providers.length) {
+      aiText += "no API key set in Render env";
+    } else if (diag.lastError) {
+      aiText += "error — " + diag.lastError;
+    } else if (diag.lastProvider) {
+      aiText += "ok (" + diag.lastProvider + ")";
+    } else {
+      aiText += "ready (" + ai.providers[0].model + ")";
+    }
+    setText("ai-status", aiText);
     setText("st-rss", svc.rssMB != null ? svc.rssMB + " MB" : "—");
     setText("st-updated", formatTime(svc.lastUpdate));
     setText("conn-subtitle", mc.state === "CONNECTED" ? "Connected to server" : "Server: " + (mc.state || "offline"));
@@ -365,6 +389,38 @@
         sendCommand(text, "dashboard_text");
       }
       return false;
+    };
+
+    $("server-form").onsubmit = function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      var payload = {
+        serverName: $("srv-name").value,
+        host: $("srv-host").value,
+        port: Number($("srv-port").value) || 25565,
+        botName: $("srv-bot").value || "AI_Buddy",
+        version: $("srv-ver").value || "1.20.4"
+      };
+      var msgEl = $("srv-msg");
+      xhrJson("POST", "/server/connect", payload, function (status, data) {
+        if (status === 200 && data && data.ok) {
+          msgEl.innerHTML = "Connecting to " + escapeHtml(payload.host + ":" + payload.port) + "...";
+          removeClass(msgEl, "hidden");
+          fetchStatus();
+        } else {
+          msgEl.innerHTML = escapeHtml(data && data.error ? data.error : "Could not connect.");
+          removeClass(msgEl, "hidden");
+        }
+      });
+      return false;
+    };
+
+    $("srv-disconnect-btn").onclick = function () {
+      xhrJson("POST", "/server/disconnect", {}, function () {
+        var msgEl = $("srv-msg");
+        msgEl.innerHTML = "Disconnected.";
+        removeClass(msgEl, "hidden");
+        fetchStatus();
+      });
     };
 
     $("cancel-task-btn").onclick = function () {

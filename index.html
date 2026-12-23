@@ -59,6 +59,42 @@
         </div>
       </section>
 
+      <!-- Server Connection Config -->
+      <section class="card">
+        <div class="card-head">
+          <h2>Server Connection</h2>
+          <span class="badge badge-muted" id="srv-current">—</span>
+        </div>
+        <form id="server-form">
+          <div class="obs-grid">
+            <div class="obs-box">
+              <label class="field-label" for="srv-name">Server Name</label>
+              <input type="text" id="srv-name" class="input" placeholder="e.g. My Aternos SMP">
+            </div>
+            <div class="obs-box">
+              <label class="field-label" for="srv-host">Server IP / Host</label>
+              <input type="text" id="srv-host" class="input" placeholder="e.g. example.aternos.me">
+            </div>
+            <div class="obs-box">
+              <label class="field-label" for="srv-port">Port</label>
+              <input type="number" id="srv-port" class="input" placeholder="25565" min="1" max="65535">
+            </div>
+            <div class="obs-box">
+              <label class="field-label" for="srv-bot">Bot Name / Version</label>
+              <div style="overflow:hidden;">
+                <input type="text" id="srv-bot" class="input" placeholder="AI_Buddy" style="width:58%;float:left;">
+                <input type="text" id="srv-ver" class="input" placeholder="1.20.4" style="width:39%;float:right;">
+              </div>
+            </div>
+          </div>
+          <div style="margin-top:6px;">
+            <button type="submit" class="btn btn-primary">Connect / Save</button>
+            <button type="button" class="btn btn-danger" id="srv-disconnect-btn" style="margin-left:6px;">Disconnect</button>
+          </div>
+          <div class="muted small hidden" id="srv-msg" style="margin-top:6px;"></div>
+        </form>
+      </section>
+
       <!-- Quick Controls -->
       <section class="card">
         <div class="card-head">
@@ -94,6 +130,7 @@
           <button type="submit" class="btn btn-primary" id="send-btn">Send</button>
         </form>
         <div class="muted small hidden" id="voice-status"></div>
+        <div class="muted small" id="ai-status" style="margin-top:6px;">AI: checking...</div>
       </section>
 
       <!-- Active Task -->
