@@ -1,176 +1,169 @@
-/* Minecraft AI Buddy — Aesthetic Beige (Light) & Coffee (Dark) Theme
- * Written with plain CSS (no CSS variables/grid fallbacks missing) for old Android WebViews & browsers.
+/* Minecraft AI Buddy — Beige (Light) / Coffee (Dark) + Frozen / Liquid Glass UI
+ * Includes wavy background refraction aesthetic and clean fallbacks for older Android browsers.
  */
 
 * {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 
-body {
+html, body {
   margin: 0;
   padding: 0;
-  font-family: Georgia, "Palatino Linotype", "Book Antiqua", Palatino, serif;
+  min-height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   line-height: 1.45;
   -webkit-text-size-adjust: 100%;
 }
 
-/* ---------- Beige Theme (Light Mode — Default) ---------- */
+/* ---------- Wavy Background ---------- */
+.bg-waves {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.waves-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Beige Light Mode Palette */
 body.theme-beige {
-  background-color: #f3ebe0;
-  color: #3a2e25;
+  background-color: #efe4d4;
+  color: #3a2c22;
 }
+body.theme-beige .wg-stop-a { stop-color: #e6d4bc; }
+body.theme-beige .wg-stop-b { stop-color: #d6bc9a; }
+body.theme-beige .wg-stop-c { stop-color: #f4ebe0; }
+body.theme-beige .wg-stop-d { stop-color: #cbb08c; }
+body.theme-beige .wave-stroke { stroke: rgba(255, 250, 242, 0.72); }
 
-body.theme-beige .card {
-  background-color: #fbf6ee;
-  border: 1px solid #dfd1be;
-  box-shadow: 0 2px 6px rgba(92, 69, 48, 0.06);
-}
-
-body.theme-beige .topbar {
-  background-color: #ede1d1;
-  border-bottom: 1px solid #d9c7b0;
-}
-
-body.theme-beige .muted {
-  color: #746050;
-}
-
-body.theme-beige .input,
-body.theme-beige .select-sm {
-  background-color: #fffdf9;
-  color: #3a2e25;
-  border: 1px solid #ccb89f;
-}
-
-body.theme-beige .btn-primary {
-  background-color: #8c6239;
-  color: #fffaf2;
-  border: 1px solid #75502d;
-}
-
-body.theme-beige .btn-soft {
-  background-color: #eadcc9;
-  color: #3a2e25;
-  border: 1px solid #d2be9f;
-}
-
-body.theme-beige .btn-ghost {
-  background-color: transparent;
-  color: #5a4636;
-  border: 1px solid #cbb69c;
-}
-
-body.theme-beige .btn-danger {
-  background-color: #b45a48;
-  color: #fffaf2;
-  border: 1px solid #964636;
-}
-
-body.theme-beige .badge {
-  background-color: #e6d5be;
-  color: #4a3728;
-}
-
-body.theme-beige .obs-box,
-body.theme-beige .chat-log,
-body.theme-beige .list-item {
-  background-color: #f5ede2;
-  border: 1px solid #e2d4c2;
-}
-
-body.theme-beige .chat-msg-user {
-  background-color: #e5d2b7;
-  color: #2f231a;
-}
-
-body.theme-beige .chat-msg-bot {
-  background-color: #fffaf2;
-  border: 1px solid #e0d2bf;
-  color: #3a2e25;
-}
-
-/* ---------- Coffee Theme (Dark Mode) ---------- */
+/* Coffee Dark Mode Palette */
 body.theme-coffee {
-  background-color: #1f1612;
-  color: #f0e2d0;
+  background-color: #1c130e;
+  color: #f2e4d3;
+}
+body.theme-coffee .wg-stop-a { stop-color: #3a271c; }
+body.theme-coffee .wg-stop-b { stop-color: #5a3c2a; }
+body.theme-coffee .wg-stop-c { stop-color: #241812; }
+body.theme-coffee .wg-stop-d { stop-color: #704b34; }
+body.theme-coffee .wave-stroke { stroke: rgba(212, 163, 115, 0.25); }
+
+/* ---------- Surface Modes: Frozen (Mockup) vs Liquid Glass ---------- */
+
+/* FROZEN — Beige */
+body.theme-beige.ui-frozen .glass-card,
+body.theme-beige.ui-frozen .glass-menu {
+  background-color: rgba(250, 244, 235, 0.78);
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
+  backdrop-filter: blur(18px) saturate(125%);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow: 0 10px 30px rgba(96, 70, 44, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
-body.theme-coffee .card {
-  background-color: #2c201a;
-  border: 1px solid #443128;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+/* FROZEN — Coffee */
+body.theme-coffee.ui-frozen .glass-card,
+body.theme-coffee.ui-frozen .glass-menu {
+  background-color: rgba(44, 31, 24, 0.82);
+  -webkit-backdrop-filter: blur(18px) saturate(120%);
+  backdrop-filter: blur(18px) saturate(120%);
+  border: 1px solid rgba(212, 163, 115, 0.22);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 235, 210, 0.12);
 }
 
-body.theme-coffee .topbar {
-  background-color: #261b16;
-  border-bottom: 1px solid #443128;
+/* LIQUID GLASS — Beige (Apple-inspired crystal optical refraction + prismatic rim) */
+body.theme-beige.ui-liquid .glass-card,
+body.theme-beige.ui-liquid .glass-menu {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.44) 0%, rgba(252, 245, 234, 0.18) 52%, rgba(255, 255, 255, 0.30) 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(175%) contrast(1.04);
+  backdrop-filter: blur(12px) saturate(175%) contrast(1.04);
+  border: 1.5px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 14px 36px rgba(84, 58, 34, 0.14),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.95),
+    inset 0 -1.5px 2px rgba(176, 136, 98, 0.22),
+    inset 2px 0 6px rgba(120, 200, 255, 0.12),
+    inset -2px 0 6px rgba(255, 160, 200, 0.10);
 }
 
-body.theme-coffee .muted {
-  color: #b9a18d;
+/* LIQUID GLASS — Coffee */
+body.theme-coffee.ui-liquid .glass-card,
+body.theme-coffee.ui-liquid .glass-menu {
+  background: linear-gradient(145deg, rgba(255, 240, 222, 0.16) 0%, rgba(30, 20, 15, 0.22) 55%, rgba(212, 163, 115, 0.14) 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(185%) contrast(1.06);
+  backdrop-filter: blur(12px) saturate(185%) contrast(1.06);
+  border: 1.5px solid rgba(255, 232, 206, 0.36);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.42),
+    inset 0 1.5px 1px rgba(255, 244, 230, 0.45),
+    inset 0 -1.5px 2px rgba(0, 0, 0, 0.35),
+    inset 2px 0 8px rgba(110, 195, 255, 0.14),
+    inset -2px 0 8px rgba(255, 140, 195, 0.12);
 }
 
-body.theme-coffee .input,
-body.theme-coffee .select-sm {
-  background-color: #1b130f;
-  color: #f0e2d0;
-  border: 1px solid #594135;
+/* ---------- Notch Popup (Dynamic Island style, 5s on Connect) ---------- */
+.notch-popup {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  -webkit-transform: translateX(-50%);
+  transform: translateX(-50%);
+  z-index: 999;
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: #14100d;
+  color: #f9f2e9;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.38),
+    inset 0 1px 1px rgba(255, 255, 255, 0.32),
+    0 0 0 1px rgba(125, 211, 145, 0.42);
+  -webkit-animation: notchSlideIn 0.32s ease-out;
+  animation: notchSlideIn 0.32s ease-out;
 }
 
-body.theme-coffee .btn-primary {
-  background-color: #c28e5c;
-  color: #1f1612;
-  border: 1px solid #d4a373;
+.notch-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #5bc277;
+  margin-right: 8px;
+  box-shadow: 0 0 8px rgba(91, 194, 119, 0.85);
 }
 
-body.theme-coffee .btn-soft {
-  background-color: #3d2c24;
-  color: #f0e2d0;
-  border: 1px solid #594135;
+@-webkit-keyframes notchSlideIn {
+  from { opacity: 0; -webkit-transform: translateX(-50%) translateY(-18px) scale(0.92); }
+  to   { opacity: 1; -webkit-transform: translateX(-50%) translateY(0) scale(1); }
+}
+@keyframes notchSlideIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(-18px) scale(0.92); }
+  to   { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
 }
 
-body.theme-coffee .btn-ghost {
-  background-color: transparent;
-  color: #dfcbb5;
-  border: 1px solid #5d4538;
-}
-
-body.theme-coffee .btn-danger {
-  background-color: #9e4b3c;
-  color: #fff5ea;
-  border: 1px solid #b85d4d;
-}
-
-body.theme-coffee .badge {
-  background-color: #463228;
-  color: #ead6be;
-}
-
-body.theme-coffee .obs-box,
-body.theme-coffee .chat-log,
-body.theme-coffee .list-item {
-  background-color: #231914;
-  border: 1px solid #3f2e26;
-}
-
-body.theme-coffee .chat-msg-user {
-  background-color: #543b2d;
-  color: #f8ece0;
-}
-
-body.theme-coffee .chat-msg-bot {
-  background-color: #33251e;
-  border: 1px solid #4a352b;
-  color: #f0e2d0;
-}
-
-/* ---------- Layout ---------- */
+/* ---------- Shell & Topbar ---------- */
 .app-shell {
-  min-height: 100vh;
+  position: relative;
+  z-index: 1;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 0 14px 28px 14px;
 }
 
 .topbar {
-  padding: 12px 16px;
+  padding: 16px 2px 12px 2px;
   display: -webkit-flex;
   display: flex;
   -webkit-align-items: center;
@@ -179,61 +172,241 @@ body.theme-coffee .chat-msg-bot {
   justify-content: space-between;
 }
 
-.brand {
+.topbar-left {
   display: -webkit-flex;
   display: flex;
   -webkit-align-items: center;
   align-items: center;
 }
 
-.brand-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background-color: #b45a48;
-  margin-right: 10px;
+.menu-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 24px;
+  line-height: 1;
+  padding: 0;
+  margin-right: 6px;
+  cursor: pointer;
 }
 
-.brand-dot.online {
-  background-color: #5d8a55;
-}
-
-.brand-dot.warn {
-  background-color: #c98f3a;
+.menu-btn:active {
+  background: rgba(128, 100, 72, 0.14);
 }
 
 .brand-title {
   margin: 0;
-  font-size: 18px;
-  font-weight: bold;
-  letter-spacing: 0.3px;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
 }
 
-.brand-sub {
+/* Status Pill */
+.status-pill {
+  padding: 6px 12px;
+  border-radius: 999px;
   font-size: 12px;
-  opacity: 0.85;
+  font-weight: 600;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.35);
 }
 
-.topbar-actions .btn {
-  margin-left: 6px;
+.pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
 }
 
-.dashboard,
-.login-card {
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 14px;
+.status-pill.is-disconnected {
+  background-color: rgba(206, 114, 98, 0.24);
+  color: #a14132;
+}
+body.theme-coffee .status-pill.is-disconnected {
+  background-color: rgba(212, 108, 92, 0.24);
+  color: #f2b4a8;
+}
+.status-pill.is-disconnected .pill-dot { background-color: #c85240; }
+
+.status-pill.is-connecting {
+  background-color: rgba(209, 152, 62, 0.24);
+  color: #8c5f14;
+}
+body.theme-coffee .status-pill.is-connecting {
+  color: #f2d08f;
+}
+.status-pill.is-connecting .pill-dot { background-color: #d49635; }
+
+.status-pill.is-connected {
+  background-color: rgba(88, 158, 104, 0.24);
+  color: #2f6c3d;
+}
+body.theme-coffee .status-pill.is-connected {
+  color: #a8e4b7;
+}
+.status-pill.is-connected .pill-dot { background-color: #48a862; }
+
+/* ---------- Floating 3-Dot Menu ---------- */
+.menu-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.12);
 }
 
-.login-card {
-  max-width: 400px;
-  margin: 36px auto;
+.glass-menu {
+  position: fixed;
+  top: 60px;
+  left: 16px;
+  width: 224px;
+  border-radius: 20px;
+  padding: 8px;
+  z-index: 50;
 }
 
-.card {
+.menu-item {
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: inherit;
+  padding: 10px 12px;
   border-radius: 12px;
-  padding: 14px;
-  margin-bottom: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.menu-item:active,
+.menu-item.active {
+  background-color: rgba(145, 108, 72, 0.16);
+}
+body.theme-coffee .menu-item:active,
+body.theme-coffee .menu-item.active {
+  background-color: rgba(212, 163, 115, 0.18);
+}
+
+.mi-icon {
+  width: 22px;
+  font-size: 15px;
+  opacity: 0.85;
+  margin-right: 8px;
+  text-align: center;
+}
+
+.mi-label {
+  -webkit-flex: 1;
+  flex: 1;
+}
+
+.menu-divider {
+  height: 1px;
+  margin: 6px 8px;
+  background: rgba(120, 96, 72, 0.18);
+}
+body.theme-coffee .menu-divider {
+  background: rgba(240, 220, 196, 0.14);
+}
+
+.menu-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  opacity: 0.65;
+  padding: 4px 12px 6px 12px;
+}
+
+.pref-row {
+  overflow: hidden;
+  padding: 0 6px 4px 6px;
+}
+
+.pref-chip {
+  float: left;
+  width: 48%;
+  margin: 0 1%;
+  padding: 7px 6px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid rgba(140, 110, 82, 0.28);
+  background: rgba(255, 255, 255, 0.24);
+  color: inherit;
+}
+
+body.theme-coffee .pref-chip {
+  border-color: rgba(212, 163, 115, 0.25);
+  background: rgba(255, 235, 210, 0.08);
+}
+
+.pref-chip.active {
+  background: #8c6239;
+  color: #fff8ee;
+  border-color: #7a542f;
+}
+body.theme-coffee .pref-chip.active {
+  background: #c28e5c;
+  color: #1c130e;
+  border-color: #d4a373;
+}
+
+.switch-track {
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(120, 96, 72, 0.28);
+  position: relative;
+  display: inline-block;
+}
+.switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fffaf2;
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  -webkit-transition: left 0.2s ease;
+  transition: left 0.2s ease;
+}
+body.theme-coffee .switch-track {
+  background: #c28e5c;
+}
+body.theme-coffee .switch-thumb {
+  left: 16px;
+}
+
+.menu-danger {
+  color: #a94436;
+}
+body.theme-coffee .menu-danger {
+  color: #f0a496;
+}
+
+/* ---------- Cards ---------- */
+.glass-card {
+  border-radius: 22px;
+  padding: 16px;
+  margin-bottom: 14px;
+}
+
+.login-card {
+  margin-top: 32px;
 }
 
 .card-head {
@@ -243,208 +416,312 @@ body.theme-coffee .chat-msg-bot {
   align-items: center;
   -webkit-justify-content: space-between;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
-.card h2 {
+.card-head h2, .login-card h2 {
   margin: 0;
-  font-size: 15px;
-  font-weight: bold;
+  font-size: 16px;
+  font-weight: 700;
 }
 
-.stat-row {
-  overflow: hidden;
-}
-
-.stat-item {
-  float: left;
-  width: 50%;
-  padding: 4px 6px 4px 0;
-}
-
-@media (min-width: 560px) {
-  .stat-item {
-    width: 25%;
-  }
-}
-
-.stat-label {
-  display: block;
+.mini-badge {
   font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  opacity: 0.75;
-}
-
-.stat-val {
-  font-size: 14px;
-}
-
-/* Quick buttons (float grid for old browsers) */
-.quick-grid {
-  overflow: hidden;
-  margin: 0 -4px;
-}
-
-.quick-grid .btn {
-  float: left;
-  width: 47.5%;
-  margin: 4px 1.25%;
-  text-align: center;
-}
-
-@media (min-width: 560px) {
-  .quick-grid .btn {
-    width: 30.8%;
-  }
-}
-
-/* Forms & Buttons */
-.btn {
-  display: inline-block;
-  padding: 9px 13px;
-  border-radius: 8px;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 13px;
   font-weight: 600;
-  cursor: pointer;
-}
-
-.btn:active {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(140, 98, 57, 0.14);
   opacity: 0.85;
 }
 
+/* ---------- Inputs & Buttons ---------- */
+.form-group {
+  margin-bottom: 10px;
+}
+
+.form-row-split {
+  overflow: hidden;
+  margin: 0 -4px 10px -4px;
+}
+
+.form-col-wide {
+  float: left;
+  width: 65%;
+  padding: 0 4px;
+}
+
+.form-col-narrow {
+  float: left;
+  width: 35%;
+  padding: 0 4px;
+}
+
+.field-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  opacity: 0.72;
+  margin-bottom: 4px;
+}
+
+.glass-input,
+.glass-select {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 13px;
+  font-size: 14px;
+  color: inherit;
+  outline: none;
+  font-family: inherit;
+}
+
+body.theme-beige .glass-input,
+body.theme-beige .glass-select {
+  background: rgba(255, 252, 246, 0.56);
+  border: 1px solid rgba(175, 146, 114, 0.42);
+  box-shadow: inset 0 1px 2px rgba(96, 70, 44, 0.05);
+}
+
+body.theme-coffee .glass-input,
+body.theme-coffee .glass-select {
+  background: rgba(20, 14, 10, 0.48);
+  border: 1px solid rgba(212, 163, 115, 0.28);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.glass-select {
+  width: auto;
+  padding: 5px 8px;
+  font-size: 12px;
+  border-radius: 10px;
+}
+
+.btn-row {
+  overflow: hidden;
+  margin: 4px -4px 0 -4px;
+}
+
+.btn-half {
+  float: left;
+  width: 48%;
+  margin: 0 1%;
+}
+
+.glass-btn {
+  display: inline-block;
+  padding: 10px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.52);
+  font-family: inherit;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.glass-btn:active {
+  opacity: 0.85;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, rgba(164, 118, 72, 0.90), rgba(132, 92, 54, 0.90));
+  color: #fffaf2;
+  border-color: rgba(255, 244, 228, 0.55);
+  box-shadow: 0 6px 16px rgba(130, 88, 48, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+body.theme-coffee .btn-primary {
+  background: linear-gradient(135deg, rgba(208, 156, 104, 0.92), rgba(176, 126, 78, 0.92));
+  color: #1c130e;
+  border-color: rgba(255, 240, 220, 0.45);
+}
+
+.btn-soft {
+  background: rgba(255, 250, 242, 0.42);
+  color: inherit;
+  border-color: rgba(160, 128, 96, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+body.theme-coffee .btn-soft {
+  background: rgba(255, 232, 206, 0.12);
+  color: #f2e4d3;
+  border-color: rgba(212, 163, 115, 0.26);
+}
+
+.btn-danger {
+  background: rgba(186, 86, 68, 0.86);
+  color: #fff7f2;
+  border-color: rgba(255, 220, 210, 0.45);
+}
+
 .btn-sm {
-  padding: 5px 10px;
+  padding: 5px 11px;
   font-size: 12px;
 }
 
 .btn-block {
   display: block;
   width: 100%;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
-.input {
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: 8px;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 14px;
-}
-
-.select-sm {
-  padding: 4px 6px;
-  border-radius: 6px;
-  font-size: 12px;
-}
-
-.field-label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.badge {
-  display: inline-block;
-  padding: 3px 8px;
-  border-radius: 12px;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.badge-muted {
-  font-weight: normal;
-  opacity: 0.9;
-}
-
-/* Chat */
+/* ---------- Chat ---------- */
 .chat-log {
-  border-radius: 8px;
-  padding: 8px;
-  height: 210px;
+  border-radius: 14px;
+  padding: 10px;
   overflow-y: auto;
   margin-bottom: 10px;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
-.chat-msg {
-  padding: 6px 10px;
-  border-radius: 8px;
-  margin-bottom: 6px;
-  font-size: 13px;
+.chat-log-tall {
+  height: 290px;
+}
+
+.chat-log-full {
+  height: 60vh;
+  min-height: 360px;
+}
+
+body.theme-beige .chat-log {
+  background: rgba(255, 252, 246, 0.38);
+  border: 1px solid rgba(180, 152, 122, 0.28);
+}
+
+body.theme-coffee .chat-log {
+  background: rgba(18, 12, 9, 0.38);
+  border: 1px solid rgba(212, 163, 115, 0.18);
+}
+
+.bubble-row {
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+
+.bubble {
+  max-width: 82%;
+  padding: 8px 12px;
+  border-radius: 16px;
+  font-size: 13.5px;
   word-wrap: break-word;
 }
 
-.chat-meta {
-  font-size: 11px;
-  opacity: 0.7;
+.bubble-user {
+  float: right;
+  background: rgba(154, 110, 68, 0.86);
+  color: #fffaf2;
+  border-bottom-right-radius: 4px;
+}
+
+body.theme-coffee .bubble-user {
+  background: rgba(194, 142, 92, 0.88);
+  color: #1c130e;
+}
+
+.bubble-bot {
+  float: left;
+  background: rgba(255, 252, 246, 0.78);
+  color: #3a2c22;
+  border: 1px solid rgba(180, 150, 120, 0.28);
+  border-bottom-left-radius: 4px;
+}
+
+body.theme-coffee .bubble-bot {
+  background: rgba(58, 42, 33, 0.78);
+  color: #f2e4d3;
+  border: 1px solid rgba(212, 163, 115, 0.22);
+}
+
+.bubble-meta {
+  font-size: 10px;
+  opacity: 0.68;
   margin-bottom: 2px;
 }
 
-.chat-form {
+.chat-bar {
   display: -webkit-flex;
   display: flex;
+  -webkit-align-items: center;
+  align-items: center;
 }
 
-.chat-form .input {
+.chat-input {
   -webkit-flex: 1;
   flex: 1;
-  margin-right: 6px;
+  border-radius: 999px;
+  margin: 0 6px;
+  padding: 10px 14px;
 }
 
-.chat-form .btn {
-  margin-left: 4px;
+.icon-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid rgba(160, 128, 96, 0.34);
+  background: rgba(255, 250, 242, 0.45);
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
 }
 
-/* Observation */
-.obs-grid {
-  overflow: hidden;
-  margin: 0 -4px 8px -4px;
+body.theme-coffee .icon-btn {
+  background: rgba(255, 232, 206, 0.14);
+  border-color: rgba(212, 163, 115, 0.28);
 }
 
-.obs-box {
-  float: left;
-  width: 47.5%;
-  margin: 4px 1.25%;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 13px;
+.icon-btn-send {
+  background: #8c6239;
+  color: #fffaf2;
+  border-color: rgba(255, 245, 230, 0.5);
 }
 
-.obs-list-wrap,
-.task-body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 13px;
+body.theme-coffee .icon-btn-send {
+  background: #c28e5c;
+  color: #1c130e;
 }
 
-.obs-sub {
-  margin-bottom: 4px;
-  word-wrap: break-word;
-}
-
-.list-item {
-  padding: 6px 9px;
-  border-radius: 6px;
-  margin-bottom: 5px;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 12px;
-}
-
-.small {
-  font-size: 12px;
-}
-
-.error-text {
-  color: #c24b3a;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 12px;
+.chat-meta-line {
   margin-top: 6px;
 }
 
-.hidden {
-  display: none !important;
+/* ---------- Quick Controls & Logs ---------- */
+.quick-grid {
+  overflow: hidden;
+  margin: 0 -4px;
 }
+
+.quick-pill {
+  float: left;
+  width: 47.5%;
+  margin: 5px 1.25%;
+  text-align: center;
+}
+
+.logs-meta {
+  margin-bottom: 8px;
+}
+
+.logs-list {
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.log-item {
+  padding: 7px 10px;
+  border-radius: 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  word-wrap: break-word;
+  background: rgba(140, 110, 82, 0.10);
+  border: 1px solid rgba(140, 110, 82, 0.16);
+}
+
+.muted { opacity: 0.75; }
+.small { font-size: 12px; }
+.error-text { color: #b84232; font-size: 12px; margin-top: 6px; }
+body.theme-coffee .error-text { color: #f5a092; }
+.hidden { display: none !important; }

@@ -2,207 +2,242 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>AI Buddy — Minecraft Companion</title>
-  <link rel="stylesheet" href="styles.css?v=2">
+  <link rel="stylesheet" href="styles.css?v=3">
 </head>
-<body class="theme-beige">
+<body class="theme-beige ui-frozen">
+  <!-- SVG Wavy Background (bends visibly beneath glass panels & buttons) -->
+  <div class="bg-waves" aria-hidden="true">
+    <svg viewBox="0 0 800 1400" preserveAspectRatio="xMidYMid slice" class="waves-svg">
+      <defs>
+        <linearGradient id="waveGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" class="wg-stop-a" />
+          <stop offset="50%" class="wg-stop-b" />
+          <stop offset="100%" class="wg-stop-c" />
+        </linearGradient>
+        <linearGradient id="waveGrad2" x1="100%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" class="wg-stop-b" />
+          <stop offset="100%" class="wg-stop-d" />
+        </linearGradient>
+      </defs>
+      <path d="M-80,180 C120,60 280,320 480,190 C680,60 760,240 880,160 L880,460 C720,560 560,340 340,480 C140,610 20,410 -80,500 Z" fill="url(#waveGrad1)" opacity="0.55"></path>
+      <path d="M-80,620 C160,480 340,780 560,640 C720,530 800,690 880,610 L880,940 C700,1040 500,820 260,960 C80,1060 -20,900 -80,960 Z" fill="url(#waveGrad2)" opacity="0.48"></path>
+      <path d="M-80,1080 C150,940 360,1200 600,1060 C760,970 820,1110 880,1040 L880,1460 L-80,1460 Z" fill="url(#waveGrad1)" opacity="0.42"></path>
+      <path d="M-60,310 C180,170 360,440 600,290 C740,200 810,330 880,270" fill="none" class="wave-stroke" stroke-width="2.5"></path>
+      <path d="M-60,770 C190,630 390,890 640,730 C760,655 820,765 880,715" fill="none" class="wave-stroke" stroke-width="2.2"></path>
+      <path d="M-60,1180 C160,1050 380,1290 620,1150 C760,1070 820,1180 880,1130" fill="none" class="wave-stroke" stroke-width="2"></path>
+    </svg>
+  </div>
+
+  <!-- Optional Dynamic-Island-style Notch Popup (shows for 5s when Connected) -->
+  <div class="notch-popup hidden" id="notch-popup" role="status" aria-live="polite">
+    <span class="notch-dot"></span>
+    <span class="notch-text" id="notch-text">Connected &#10003;</span>
+  </div>
+
   <div class="app-shell">
     <!-- Top Bar -->
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-dot" id="conn-dot"></div>
-        <div>
-          <h1 class="brand-title">AI Buddy</h1>
-          <div class="brand-sub" id="conn-subtitle">Checking status...</div>
-        </div>
+    <header class="topbar" id="topbar">
+      <div class="topbar-left">
+        <button type="button" class="menu-btn hidden" id="menu-toggle" aria-label="Open menu">&#8942;</button>
+        <h1 class="brand-title" id="header-title">AI Buddy</h1>
       </div>
-      <div class="topbar-actions">
-        <button type="button" class="btn btn-ghost" id="theme-toggle" title="Switch Beige / Coffee theme">Coffee Mode</button>
-        <button type="button" class="btn btn-ghost hidden" id="logout-btn">Logout</button>
+      <div class="status-pill is-disconnected" id="conn-pill">
+        <span class="pill-dot"></span>
+        <span id="conn-pill-text">Disconnected</span>
       </div>
     </header>
 
+    <!-- Floating 3-Dot Menu Drawer -->
+    <div class="menu-backdrop hidden" id="menu-backdrop"></div>
+    <nav class="glass-menu hidden" id="glass-menu" aria-label="Dashboard menu">
+      <button type="button" class="menu-item active" data-view="home">
+        <span class="mi-icon">&#8962;</span>
+        <span class="mi-label">Home</span>
+      </button>
+      <button type="button" class="menu-item" data-view="logs">
+        <span class="mi-icon">&#9776;</span>
+        <span class="mi-label">Logs</span>
+      </button>
+      <button type="button" class="menu-item" data-view="controls">
+        <span class="mi-icon">&#9881;</span>
+        <span class="mi-label">Quick Controls</span>
+      </button>
+      <button type="button" class="menu-item" data-view="chat">
+        <span class="mi-icon">&#9993;</span>
+        <span class="mi-label">Chat</span>
+      </button>
+
+      <div class="menu-divider"></div>
+
+      <div class="menu-section-label">UI Preference</div>
+      <div class="pref-row">
+        <button type="button" class="pref-chip active" id="pref-frozen" data-ui="frozen">Frozen</button>
+        <button type="button" class="pref-chip" id="pref-liquid" data-ui="liquid">Liquid Glass</button>
+      </div>
+
+      <div class="menu-divider"></div>
+
+      <button type="button" class="menu-item menu-toggle-row" id="theme-toggle">
+        <span class="mi-icon">&#9749;</span>
+        <span class="mi-label" id="theme-label">Coffee Mode</span>
+        <span class="switch-track" id="theme-switch"><span class="switch-thumb"></span></span>
+      </button>
+
+      <div class="menu-divider"></div>
+
+      <button type="button" class="menu-item menu-danger" id="logout-btn">
+        <span class="mi-icon">&#8618;</span>
+        <span class="mi-label">Log out</span>
+      </button>
+    </nav>
+
     <!-- Login View -->
-    <main class="card login-card" id="login-view">
-      <h2>Sign in</h2>
-      <p class="muted">Enter your dashboard password to control AI Buddy.</p>
-      <form id="login-form">
-        <label class="field-label" for="password-input">Dashboard Password</label>
-        <input type="password" id="password-input" class="input" placeholder="Password" autocomplete="current-password" required>
-        <div class="error-text hidden" id="login-error"></div>
-        <button type="submit" class="btn btn-primary btn-block" id="login-submit">Unlock Dashboard</button>
-      </form>
-    </main>
-
-    <!-- Main Dashboard View -->
-    <main class="dashboard hidden" id="dashboard-view">
-      <!-- Connection Strip -->
-      <section class="card strip-card">
-        <div class="stat-row">
-          <div class="stat-item">
-            <span class="stat-label">Server</span>
-            <strong class="stat-val" id="st-mc-state">—</strong>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">Bot</span>
-            <strong class="stat-val" id="st-bot-name">—</strong>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">RAM</span>
-            <strong class="stat-val" id="st-rss">—</strong>
-          </div>
-          <div class="stat-item">
-            <span class="stat-label">Updated</span>
-            <strong class="stat-val" id="st-updated">—</strong>
-          </div>
-        </div>
-      </section>
-
-      <!-- Server Connection Config -->
-      <section class="card">
-        <div class="card-head">
-          <h2>Server Connection</h2>
-          <span class="badge badge-muted" id="srv-current">—</span>
-        </div>
-        <form id="server-form">
-          <div class="obs-grid">
-            <div class="obs-box">
-              <label class="field-label" for="srv-name">Server Name</label>
-              <input type="text" id="srv-name" class="input" placeholder="e.g. My Aternos SMP">
-            </div>
-            <div class="obs-box">
-              <label class="field-label" for="srv-host">Server IP / Host</label>
-              <input type="text" id="srv-host" class="input" placeholder="e.g. example.aternos.me">
-            </div>
-            <div class="obs-box">
-              <label class="field-label" for="srv-port">Port</label>
-              <input type="number" id="srv-port" class="input" placeholder="25565" min="1" max="65535">
-            </div>
-            <div class="obs-box">
-              <label class="field-label" for="srv-bot">Bot Name / Version</label>
-              <div style="overflow:hidden;">
-                <input type="text" id="srv-bot" class="input" placeholder="AI_Buddy" style="width:58%;float:left;">
-                <input type="text" id="srv-ver" class="input" placeholder="1.20.4" style="width:39%;float:right;">
-              </div>
-            </div>
-          </div>
-          <div style="margin-top:6px;">
-            <button type="submit" class="btn btn-primary">Connect / Save</button>
-            <button type="button" class="btn btn-danger" id="srv-disconnect-btn" style="margin-left:6px;">Disconnect</button>
-          </div>
-          <div class="muted small hidden" id="srv-msg" style="margin-top:6px;"></div>
+    <main class="page-wrap" id="login-view">
+      <section class="glass-card login-card">
+        <h2>Sign in</h2>
+        <p class="muted">Enter your dashboard password to open AI Buddy.</p>
+        <form id="login-form">
+          <label class="field-label" for="password-input">Dashboard Password</label>
+          <input type="password" id="password-input" class="glass-input" placeholder="Password" autocomplete="current-password" required>
+          <div class="error-text hidden" id="login-error"></div>
+          <button type="submit" class="glass-btn btn-primary btn-block" id="login-submit">Unlock Dashboard</button>
         </form>
       </section>
+    </main>
 
-      <!-- Quick Controls -->
-      <section class="card">
-        <div class="card-head">
-          <h2>Quick Controls</h2>
-          <span class="badge" id="task-badge">idle</span>
-        </div>
-        <div class="quick-grid">
-          <button type="button" class="btn btn-soft" data-cmd="follow">Follow</button>
-          <button type="button" class="btn btn-soft" data-cmd="stop">Stop</button>
-          <button type="button" class="btn btn-soft" data-cmd="gather wood">Gather Wood</button>
-          <button type="button" class="btn btn-soft" data-cmd="store items">Store Items</button>
-          <button type="button" class="btn btn-soft" data-cmd="save home">Save Home</button>
-          <button type="button" class="btn btn-soft" data-cmd="status">Status</button>
-        </div>
-      </section>
+    <!-- Authenticated App Views -->
+    <main class="page-wrap hidden" id="app-views">
 
-      <!-- Chat & Voice -->
-      <section class="card">
-        <div class="card-head">
-          <h2>Chat &amp; Voice</h2>
-          <div class="lang-switch">
-            <label for="voice-lang" class="muted small">Voice:</label>
-            <select id="voice-lang" class="select-sm">
+      <!-- VIEW: HOME (Clean — Server Connection + Bigger Chat & Voice only) -->
+      <div class="view-pane" id="view-home">
+        <section class="glass-card server-card">
+          <div class="card-head">
+            <h2>Server Connection</h2>
+            <span class="mini-badge" id="srv-saved-badge">Saved locally</span>
+          </div>
+          <form id="server-form">
+            <div class="form-group">
+              <label class="field-label" for="srv-name">Server Name</label>
+              <input type="text" id="srv-name" class="glass-input" placeholder="My Aternos SMP">
+            </div>
+            <div class="form-row-split">
+              <div class="form-col-wide">
+                <label class="field-label" for="srv-host">IP / Host</label>
+                <input type="text" id="srv-host" class="glass-input" placeholder="example.aternos.me">
+              </div>
+              <div class="form-col-narrow">
+                <label class="field-label" for="srv-port">Port</label>
+                <input type="number" id="srv-port" class="glass-input" placeholder="25565" min="1" max="65535">
+              </div>
+            </div>
+            <div class="form-row-split">
+              <div class="form-col-wide">
+                <label class="field-label" for="srv-bot">Bot Name</label>
+                <input type="text" id="srv-bot" class="glass-input" placeholder="AI_Buddy" maxlength="16">
+              </div>
+              <div class="form-col-narrow">
+                <label class="field-label" for="srv-ver">Version</label>
+                <input type="text" id="srv-ver" class="glass-input" placeholder="1.20.4">
+              </div>
+            </div>
+            <div class="btn-row">
+              <button type="submit" class="glass-btn btn-primary btn-half" id="srv-connect-btn">Connect</button>
+              <button type="button" class="glass-btn btn-soft btn-half" id="srv-disconnect-btn">Disconnect</button>
+            </div>
+            <div class="muted small hidden" id="srv-msg" style="margin-top:8px;"></div>
+          </form>
+        </section>
+
+        <!-- Larger Chat & Voice Card on Home -->
+        <section class="glass-card chat-card chat-card-home">
+          <div class="card-head">
+            <h2>Chat &amp; Voice</h2>
+            <select id="voice-lang" class="glass-select" aria-label="Voice language">
               <option value="en-IN">en-IN</option>
               <option value="hi-IN">hi-IN</option>
             </select>
           </div>
-        </div>
-        <div class="chat-log" id="chat-log"></div>
-        <form class="chat-form" id="chat-form">
-          <input type="text" id="chat-input" class="input" placeholder="e.g. Bhai mere peeche aa, or 8 oak wood lao..." maxlength="300">
-          <button type="button" class="btn btn-soft" id="voice-btn" title="Voice input">Mic</button>
-          <button type="submit" class="btn btn-primary" id="send-btn">Send</button>
-        </form>
-        <div class="muted small hidden" id="voice-status"></div>
-        <div class="muted small" id="ai-status" style="margin-top:6px;">AI: checking...</div>
-      </section>
+          <div class="chat-log chat-log-tall" id="chat-log"></div>
+          <form class="chat-bar" id="chat-form">
+            <button type="button" class="icon-btn" id="voice-btn" title="Voice input">&#127908;</button>
+            <input type="text" id="chat-input" class="glass-input chat-input" placeholder="Say hey, or bhai mere peeche aa..." maxlength="300">
+            <button type="submit" class="icon-btn icon-btn-send" id="send-btn" title="Send">&#10148;</button>
+          </form>
+          <div class="muted small chat-meta-line" id="ai-status">AI: checking...</div>
+          <div class="muted small hidden" id="voice-status"></div>
+        </section>
+      </div>
 
-      <!-- Active Task -->
-      <section class="card">
-        <div class="card-head">
-          <h2>Active Task</h2>
-          <button type="button" class="btn btn-danger btn-sm" id="cancel-task-btn">Cancel</button>
-        </div>
-        <div class="task-body">
-          <div><strong>Task:</strong> <span id="task-type">None</span></div>
-          <div><strong>Target:</strong> <span id="task-target">—</span></div>
-          <div><strong>Progress:</strong> <span id="task-progress">Idle</span></div>
-        </div>
-      </section>
+      <!-- VIEW: FULL CHAT (Separate UI) -->
+      <div class="view-pane hidden" id="view-chat">
+        <section class="glass-card chat-card chat-card-full">
+          <div class="card-head">
+            <h2>Chat &amp; Voice</h2>
+            <button type="button" class="glass-btn btn-soft btn-sm" data-view-jump="home">Back</button>
+          </div>
+          <div class="chat-log chat-log-full" id="chat-log-full"></div>
+          <form class="chat-bar" id="chat-form-full">
+            <button type="button" class="icon-btn" id="voice-btn-full" title="Voice input">&#127908;</button>
+            <input type="text" id="chat-input-full" class="glass-input chat-input" placeholder="Message AI Buddy..." maxlength="300">
+            <button type="submit" class="icon-btn icon-btn-send" id="send-btn-full" title="Send">&#10148;</button>
+          </form>
+          <div class="muted small chat-meta-line" id="ai-status-full">AI: checking...</div>
+        </section>
+      </div>
 
-      <!-- Structured Observation -->
-      <section class="card">
-        <div class="card-head">
-          <h2>World Observation</h2>
-          <span class="badge badge-muted">Structured Mineflayer Data (Not Video)</span>
-        </div>
-        <div class="obs-grid">
-          <div class="obs-box">
-            <span class="stat-label">Position</span>
-            <strong id="obs-pos">—</strong>
+      <!-- VIEW: QUICK CONTROLS (Separate UI) -->
+      <div class="view-pane hidden" id="view-controls">
+        <section class="glass-card">
+          <div class="card-head">
+            <h2>Quick Controls</h2>
+            <button type="button" class="glass-btn btn-soft btn-sm" data-view-jump="home">Back</button>
           </div>
-          <div class="obs-box">
-            <span class="stat-label">Dimension / Biome</span>
-            <strong id="obs-dim">—</strong>
+          <p class="muted small" style="margin-top:0;">Instant non-combat commands (no AI call needed).</p>
+          <div class="quick-grid">
+            <button type="button" class="glass-btn btn-soft quick-pill" data-cmd="follow">Follow</button>
+            <button type="button" class="glass-btn btn-danger quick-pill" data-cmd="stop">Stop</button>
+            <button type="button" class="glass-btn btn-soft quick-pill" data-cmd="gather wood">Gather Wood</button>
+            <button type="button" class="glass-btn btn-soft quick-pill" data-cmd="store items">Store Items</button>
+            <button type="button" class="glass-btn btn-soft quick-pill" data-cmd="save home">Save Home</button>
+            <button type="button" class="glass-btn btn-soft quick-pill" data-cmd="status">Status</button>
           </div>
-          <div class="obs-box">
-            <span class="stat-label">Health / Food</span>
-            <strong id="obs-vitals">—</strong>
-          </div>
-          <div class="obs-box">
-            <span class="stat-label">Oxygen / State</span>
-            <strong id="obs-state">—</strong>
-          </div>
-        </div>
-        <div class="obs-list-wrap">
-          <div class="obs-sub"><strong>Held Item:</strong> <span id="obs-held">—</span></div>
-          <div class="obs-sub"><strong>Inventory:</strong> <span id="obs-inv">—</span></div>
-          <div class="obs-sub"><strong>Nearby Blocks:</strong> <span id="obs-blocks">—</span></div>
-          <div class="obs-sub"><strong>Nearby Entities:</strong> <span id="obs-entities">—</span></div>
-        </div>
-      </section>
+          <div class="muted small hidden" id="qc-feedback" style="margin-top:10px;"></div>
+        </section>
 
-      <!-- Alerts -->
-      <section class="card">
-        <div class="card-head">
-          <h2>Alerts</h2>
-        </div>
-        <div id="alerts-list" class="list-stack muted small">No alerts.</div>
-      </section>
+        <section class="glass-card">
+          <div class="card-head">
+            <h2>Saved Locations</h2>
+            <button type="button" class="glass-btn btn-soft btn-sm" id="sync-now-btn">Sync GitHub</button>
+          </div>
+          <div id="saved-locs-list" class="muted small">None saved yet.</div>
+          <div class="muted small" id="mem-summary-line" style="margin-top:8px;">Memory: —</div>
+        </section>
+      </div>
 
-      <!-- Memory Sync -->
-      <section class="card">
-        <div class="card-head">
-          <h2>Memory Sync (GitHub)</h2>
-          <button type="button" class="btn btn-soft btn-sm" id="sync-now-btn">Sync Now</button>
-        </div>
-        <div class="task-body">
-          <div><strong>Status:</strong> <span id="mem-status">—</span></div>
-          <div><strong>Last Commit:</strong> <span id="mem-last">—</span></div>
-          <div><strong>Dirty Files:</strong> <span id="mem-dirty">None</span></div>
-          <div><strong>Saved Locations:</strong> <span id="mem-locs">—</span></div>
-          <div class="error-text hidden" id="mem-error"></div>
-        </div>
-      </section>
+      <!-- VIEW: LOGS (Separate UI) -->
+      <div class="view-pane hidden" id="view-logs">
+        <section class="glass-card">
+          <div class="card-head">
+            <h2>System Logs</h2>
+            <button type="button" class="glass-btn btn-soft btn-sm" data-view-jump="home">Back</button>
+          </div>
+          <div class="logs-meta muted small" id="logs-meta">RAM: — · Updated: —</div>
+          <div class="logs-list" id="logs-list"></div>
+        </section>
+
+        <section class="glass-card">
+          <div class="card-head">
+            <h2>Recent Alerts</h2>
+          </div>
+          <div id="alerts-list" class="muted small">No alerts.</div>
+        </section>
+      </div>
+
     </main>
   </div>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
