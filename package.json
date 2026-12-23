@@ -1,0 +1,19 @@
+{
+  "name": "minecraft-ai-buddy",
+  "version": "2.0.0",
+  "description": "Lightweight Hinglish/English Minecraft survival companion (non-combat MVP) with mobile dashboard and durable GitHub memory",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "check": "node --check index.js && node --check lib/logger.js && node --check lib/memoryManager.js && node --check lib/aiRouter.js && node --check lib/observation.js && node --check lib/taskManager.js && node --check lib/commandGateway.js && node --check lib/survivalMonitor.js && node --check lib/auth.js && node --check public/app.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "minecraft-data": "^3.80.0",
+    "mineflayer": "^4.24.0",
+    "mineflayer-pathfinder": "^2.4.5"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

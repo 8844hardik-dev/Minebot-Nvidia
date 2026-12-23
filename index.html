@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Buddy — Minecraft Companion</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="theme-beige">
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-dot" id="conn-dot"></div>
+        <div>
+          <h1 class="brand-title">AI Buddy</h1>
+          <div class="brand-sub" id="conn-subtitle">Checking status...</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-ghost" id="theme-toggle" title="Switch Beige / Coffee theme">Coffee Mode</button>
+        <button type="button" class="btn btn-ghost hidden" id="logout-btn">Logout</button>
+      </div>
+    </header>
+
+    <!-- Login View -->
+    <main class="card login-card" id="login-view">
+      <h2>Sign in</h2>
+      <p class="muted">Enter your dashboard password to control AI Buddy.</p>
+      <form id="login-form">
+        <label class="field-label" for="password-input">Dashboard Password</label>
+        <input type="password" id="password-input" class="input" placeholder="Password" autocomplete="current-password" required>
+        <div class="error-text hidden" id="login-error"></div>
+        <button type="submit" class="btn btn-primary btn-block" id="login-submit">Unlock Dashboard</button>
+      </form>
+    </main>
+
+    <!-- Main Dashboard View -->
+    <main class="dashboard hidden" id="dashboard-view">
+      <!-- Connection Strip -->
+      <section class="card strip-card">
+        <div class="stat-row">
+          <div class="stat-item">
+            <span class="stat-label">Server</span>
+            <strong class="stat-val" id="st-mc-state">—</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Bot</span>
+            <strong class="stat-val" id="st-bot-name">—</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">RAM</span>
+            <strong class="stat-val" id="st-rss">—</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Updated</span>
+            <strong class="stat-val" id="st-updated">—</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Quick Controls -->
+      <section class="card">
+        <div class="card-head">
+          <h2>Quick Controls</h2>
+          <span class="badge" id="task-badge">idle</span>
+        </div>
+        <div class="quick-grid">
+          <button type="button" class="btn btn-soft" data-cmd="follow">Follow</button>
+          <button type="button" class="btn btn-soft" data-cmd="stop">Stop</button>
+          <button type="button" class="btn btn-soft" data-cmd="gather wood">Gather Wood</button>
+          <button type="button" class="btn btn-soft" data-cmd="store items">Store Items</button>
+          <button type="button" class="btn btn-soft" data-cmd="save home">Save Home</button>
+          <button type="button" class="btn btn-soft" data-cmd="status">Status</button>
+        </div>
+      </section>
+
+      <!-- Chat & Voice -->
+      <section class="card">
+        <div class="card-head">
+          <h2>Chat &amp; Voice</h2>
+          <div class="lang-switch">
+            <label for="voice-lang" class="muted small">Voice:</label>
+            <select id="voice-lang" class="select-sm">
+              <option value="en-IN">en-IN</option>
+              <option value="hi-IN">hi-IN</option>
+            </select>
+          </div>
+        </div>
+        <div class="chat-log" id="chat-log"></div>
+        <form class="chat-form" id="chat-form">
+          <input type="text" id="chat-input" class="input" placeholder="e.g. Bhai mere peeche aa, or 8 oak wood lao..." maxlength="300">
+          <button type="button" class="btn btn-soft" id="voice-btn" title="Voice input">Mic</button>
+          <button type="submit" class="btn btn-primary" id="send-btn">Send</button>
+        </form>
+        <div class="muted small hidden" id="voice-status"></div>
+      </section>
+
+      <!-- Active Task -->
+      <section class="card">
+        <div class="card-head">
+          <h2>Active Task</h2>
+          <button type="button" class="btn btn-danger btn-sm" id="cancel-task-btn">Cancel</button>
+        </div>
+        <div class="task-body">
+          <div><strong>Task:</strong> <span id="task-type">None</span></div>
+          <div><strong>Target:</strong> <span id="task-target">—</span></div>
+          <div><strong>Progress:</strong> <span id="task-progress">Idle</span></div>
+        </div>
+      </section>
+
+      <!-- Structured Observation -->
+      <section class="card">
+        <div class="card-head">
+          <h2>World Observation</h2>
+          <span class="badge badge-muted">Structured Mineflayer Data (Not Video)</span>
+        </div>
+        <div class="obs-grid">
+          <div class="obs-box">
+            <span class="stat-label">Position</span>
+            <strong id="obs-pos">—</strong>
+          </div>
+          <div class="obs-box">
+            <span class="stat-label">Dimension / Biome</span>
+            <strong id="obs-dim">—</strong>
+          </div>
+          <div class="obs-box">
+            <span class="stat-label">Health / Food</span>
+            <strong id="obs-vitals">—</strong>
+          </div>
+          <div class="obs-box">
+            <span class="stat-label">Oxygen / State</span>
+            <strong id="obs-state">—</strong>
+          </div>
+        </div>
+        <div class="obs-list-wrap">
+          <div class="obs-sub"><strong>Held Item:</strong> <span id="obs-held">—</span></div>
+          <div class="obs-sub"><strong>Inventory:</strong> <span id="obs-inv">—</span></div>
+          <div class="obs-sub"><strong>Nearby Blocks:</strong> <span id="obs-blocks">—</span></div>
+          <div class="obs-sub"><strong>Nearby Entities:</strong> <span id="obs-entities">—</span></div>
+        </div>
+      </section>
+
+      <!-- Alerts -->
+      <section class="card">
+        <div class="card-head">
+          <h2>Alerts</h2>
+        </div>
+        <div id="alerts-list" class="list-stack muted small">No alerts.</div>
+      </section>
+
+      <!-- Memory Sync -->
+      <section class="card">
+        <div class="card-head">
+          <h2>Memory Sync (GitHub)</h2>
+          <button type="button" class="btn btn-soft btn-sm" id="sync-now-btn">Sync Now</button>
+        </div>
+        <div class="task-body">
+          <div><strong>Status:</strong> <span id="mem-status">—</span></div>
+          <div><strong>Last Commit:</strong> <span id="mem-last">—</span></div>
+          <div><strong>Dirty Files:</strong> <span id="mem-dirty">None</span></div>
+          <div><strong>Saved Locations:</strong> <span id="mem-locs">—</span></div>
+          <div class="error-text hidden" id="mem-error"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

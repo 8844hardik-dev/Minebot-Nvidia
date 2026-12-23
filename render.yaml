@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: minecraft-ai-buddy
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    autoDeploy: true
+    buildFilter:
+      ignoredPaths:
+        - memory/**
+        - docs/**
+        - README.md
+    envVars:
+      - key: MC_VERSION
+        value: "1.20.4"
+      - key: BOT_NAME
+        value: "AI_Buddy"
+      - key: NVIDIA_BASE_URL
+        value: "https://integrate.api.nvidia.com/v1"
+      - key: NVIDIA_MODEL
+        value: "nvidia/nemotron-3.5-lightning-30b-a3b"
+      - key: GROQ_BASE_URL
+        value: "https://api.groq.com/openai/v1"
+      - key: GH_BRANCH
+        value: "main"
+      - key: ENABLE_KEEP_ALIVE
+        value: "false"
+      - key: MEMORY_SYNC_INTERVAL_MS
+        value: "600000"
+      - key: STATUS_POLL_INTERVAL_MS
+        value: "2000"
+      - key: AI_TIMEOUT_MS
+        value: "15000"
+      - key: MAX_ACTIVE_TASKS
+        value: "1"
