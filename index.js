@@ -2000,33 +2000,37 @@ function connectBot() {
   mcState = "CONNECTING";
   logger.info("net", "Connecting to " + mcConfig.host + ":" + mcConfig.port + " as " + mcConfig.botName + " (v" + mcConfig.version + ")");
 
+  let thisBot = null;
   try {
-    bot = mineflayer.createBot({
+    thisBot = mineflayer.createBot({
       host: mcConfig.host,
       port: mcConfig.port,
       username: mcConfig.botName,
       version: mcConfig.version || false,
       auth: "offline",
     });
-    bot.loadPlugin(pathfinder);
+    bot = thisBot;
+    thisBot.loadPlugin(pathfinder);
   } catch (err) {
     logger.error("net", "createBot failed: " + err.message);
-    bot = null;
+    if (bot === thisBot) bot = null;
     scheduleReconnect();
     return;
   }
 
-  bot.once("spawn", () => {
+  thisBot.once("spawn", () => {
+    if (bot !== thisBot) return;
     mcState = "CONNECTED";
     mcRetries = 0;
-    taskManager.configureMovements(bot);
+    taskManager.configureMovements(thisBot);
     survivalMonitor.start();
-    logger.info("game", BOT_NAME + " spawned in world.");
-    addChatMessage("system", BOT_NAME + " joined the server.", "system");
+    const target = mcConfig.host + ":" + mcConfig.port;
+    logger.info("game", mcConfig.botName + " spawned at " + target);
+    addChatMessage("system", mcConfig.botName + " spawned at " + target, "system");
   });
 
-  bot.on("chat", async (username, message) => {
-    if (!bot || username === bot.username) return;
+  thisBot.on("chat", async (username, message) => {
+    if (bot !== thisBot || username === thisBot.username) return;
     if (ALLOWED_PLAYERS.length && ALLOWED_PLAYERS.indexOf(username.toLowerCase()) === -1) {
       return;
     }
@@ -2038,7 +2042,7 @@ function connectBot() {
         playerName: username,
       });
       if (res && res.reply) {
-        addChatMessage(BOT_NAME, res.reply, "bot_reply");
+        addChatMessage(mcConfig.botName, res.reply, "bot_reply");
         sendGameChat(res.reply);
       }
     } catch (err) {
@@ -2046,22 +2050,26 @@ function connectBot() {
     }
   });
 
-  bot.on("death", () => {
-    survivalMonitor.addAlert("death", BOT_NAME + " died.", 5000);
+  thisBot.on("death", () => {
+    if (bot !== thisBot) return;
+    survivalMonitor.addAlert("death", mcConfig.botName + " died.", 5000);
     taskManager.cancelTask("bot_died");
   });
 
-  bot.on("kicked", (reason) => {
+  thisBot.on("kicked", (reason) => {
+    if (bot !== thisBot) return;
     const text = typeof reason === "string" ? reason : JSON.stringify(reason);
     survivalMonitor.addAlert("disconnect", "Kicked: " + text.slice(0, 120), 10000);
     logger.warn("net", "Kicked: " + text);
   });
 
-  bot.on("error", (err) => {
+  thisBot.on("error", (err) => {
+    if (bot !== thisBot) return;
     logger.error("net", "Bot error: " + err.message);
   });
 
-  bot.on("end", () => {
+  thisBot.on("end", () => {
+    if (bot !== thisBot) return;
     survivalMonitor.stop();
     taskManager.cancelTask("disconnected");
     bot = null;
@@ -2104,7 +2112,7 @@ app.use((_req, res, next) => {
 // Static dashboard files
 const fs = require("fs");
 const STATIC_DIR = fs.existsSync(path.join(__dirname, "public", "index.html")) ? path.join(__dirname, "public") : __dirname;
-app.use(express.static(STATIC_DIR, { maxAge: "1h" }));
+app.use(express.static(STATIC_DIR, { maxAge: 0, etag: false, setHeaders: (res) => { res.setHeader("Cache-Control", "no-store, must-revalidate"); } }));
 
 // Minimal public health endpoint
 app.get("/healthz", (_req, res) => {
