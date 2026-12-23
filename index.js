@@ -726,6 +726,8 @@ const ALLOWED_ACTIONS = [
   "STORE_ITEMS",
   "CRAFT_BASIC_TOOLS",
   "REMEMBER_FACT",
+  "ATTACK_MOB",
+  "HUNT_FOOD",
   "CANCEL_TASK",
 ];
 
@@ -818,6 +820,11 @@ function sanitizeResponse(parsed) {
     args.count = clampInt(rawArgs.count, 1, 4, 1);
   } else if (type === "REMEMBER_FACT") {
     args.text = String(rawArgs.text || "").trim().slice(0, 180);
+  } else if (type === "ATTACK_MOB" || type === "HUNT_FOOD") {
+    const allowedTargets = ["hostile", "zombie", "skeleton", "spider", "husk", "drowned", "stray", "sheep", "cow", "pig", "chicken", "any"];
+    const t = String(rawArgs.target || rawArgs.animal || (type === "HUNT_FOOD" ? "any" : "hostile")).toLowerCase().trim();
+    args.target = allowedTargets.indexOf(t) !== -1 ? t : (type === "HUNT_FOOD" ? "any" : "hostile");
+    args.count = clampInt(rawArgs.count, 1, 5, 1);
   } else if (type === "STORE_ITEMS") {
     const loc = String(rawArgs.location || "chest")
       .toLowerCase()
@@ -858,7 +865,9 @@ function buildSystemPrompt(context) {
     '- REMEMBER_FACT args:{"text":"short durable minecraft fact"}',
     "- CANCEL_TASK",
     "Rules:",
-    "- Never propose combat, attacking, weapons, or shields.",
+    '- ATTACK_MOB args:{"target":"hostile|zombie|skeleton|spider|husk|drowned|stray","count":1-5}',
+    '- HUNT_FOOD args:{"target":"any|sheep|cow|pig|chicken","count":1-5}',
+    "- Never attack players, villagers, pets, or iron golems. Avoid creepers.",
     "- Keep reply concise (<=15 words).",
     "- Saved locations: " + locList,
     "- Recent facts: " + facts,
@@ -1197,15 +1206,117 @@ function createTaskManager(options) {
 
   let activeTimer = null;
 
-  function configureMovements(bot) {
+  const unreachableBlocks = new Set();
+
+  function posKey(p) {
+    return Math.floor(p.x) + "," + Math.floor(p.y) + "," + Math.floor(p.z);
+  }
+
+  function configureMovements(bot, allowSoftDig) {
     if (!bot || !bot.pathfinder) return;
     const movements = new Movements(bot);
-    movements.canDig = false; // Never enable unrestricted terrain digging
+    movements.canDig = Boolean(allowSoftDig);
+    movements.canOpenDoors = true;
     movements.allow1by1towers = false;
-    movements.allowParkour = false;
+    movements.allowParkour = true;
+    movements.allowSprinting = (typeof bot.food === "number" ? bot.food > 6 : true);
     movements.maxDropDown = 3;
     movements.scafoldingBlocks = [];
+    if (allowSoftDig && bot.registry && bot.registry.blocksByName) {
+      // Never break valuable/dangerous blocks; only leaves/foliage/grass get cleared automatically
+      const keep = ["chest", "crafting_table", "furnace", "bed", "obsidian", "spawner"];
+      for (let i = 0; i < keep.length; i++) {
+        if (bot.registry.blocksByName[keep[i]]) {
+          movements.blocksCantBreak.add(bot.registry.blocksByName[keep[i]].id);
+        }
+      }
+    }
     bot.pathfinder.setMovements(movements);
+  }
+
+  async function gotoWithFallback(bot, targetPos, range, taskId) {
+    // Tier 1: Clean path with doors + parkour (no digging), generous reach
+    try {
+      configureMovements(bot, false);
+      await bot.pathfinder.goto(new goals.GoalNear(targetPos.x, targetPos.y, targetPos.z, Math.max(range || 3, 3)));
+      return true;
+    } catch (_err1) {
+      if (isCancelled(taskId)) return false;
+    }
+    // Tier 2: Ground-plane GoalXZ with wider reach
+    try {
+      configureMovements(bot, false);
+      await bot.pathfinder.goto(new goals.GoalXZ(Math.floor(targetPos.x), Math.floor(targetPos.z)));
+      if (bot.entity && bot.entity.position.distanceTo(targetPos) <= 5.5) return true;
+    } catch (_err2) {
+      if (isCancelled(taskId)) return false;
+    }
+    // Tier 3: Allow clearing blocking leaves/foliage (safe bounded dig)
+    try {
+      configureMovements(bot, true);
+      await bot.pathfinder.goto(new goals.GoalNear(targetPos.x, targetPos.y, targetPos.z, 3));
+      return true;
+    } catch (_err3) {
+      unreachableBlocks.add(posKey(targetPos));
+      if (unreachableBlocks.size > 120) unreachableBlocks.clear();
+      return false;
+    }
+  }
+
+  async function equipBestToolForBlock(bot, blockName) {
+    if (!bot || !bot.inventory || typeof bot.equip !== "function") return;
+    let pref = [];
+    if (/_log$/.test(blockName)) {
+      pref = ["iron_axe", "stone_axe", "wooden_axe"];
+    } else if (/ore$|stone$|cobblestone$/.test(blockName)) {
+      pref = ["iron_pickaxe", "stone_pickaxe", "wooden_pickaxe"];
+    } else if (/dirt$|sand$|gravel$/.test(blockName)) {
+      pref = ["iron_shovel", "stone_shovel", "wooden_shovel"];
+    }
+    if (!pref.length) return;
+    const items = bot.inventory.items();
+    for (let i = 0; i < pref.length; i++) {
+      for (let j = 0; j < items.length; j++) {
+        if (items[j] && items[j].name === pref[i]) {
+          try {
+            await bot.equip(items[j], "hand");
+          } catch (_e) {}
+          return;
+        }
+      }
+    }
+  }
+
+  async function quickGatherAnyLogs(bot, targetCount, taskId) {
+    const logNames = ["oak_log", "birch_log", "spruce_log", "jungle_log", "acacia_log", "dark_oak_log"];
+    const ids = [];
+    const blocksByName = bot.registry && bot.registry.blocksByName;
+    if (!blocksByName) return 0;
+    for (let i = 0; i < logNames.length; i++) {
+      if (blocksByName[logNames[i]]) ids.push(blocksByName[logNames[i]].id);
+    }
+    if (!ids.length) return 0;
+
+    let got = 0;
+    let attempts = 0;
+    while (got < targetCount && attempts < 12 && !isCancelled(taskId)) {
+      attempts += 1;
+      const positions = bot.findBlocks({ matching: ids, maxDistance: 28, count: 16 });
+      const candidates = positions.filter((p) => !unreachableBlocks.has(posKey(p)));
+      if (!candidates.length) break;
+      candidates.sort((a, b) => bot.entity.position.distanceTo(a) - bot.entity.position.distanceTo(b));
+      const targetPos = candidates[0];
+      const ok = await gotoWithFallback(bot, targetPos, 3, taskId);
+      if (isCancelled(taskId)) break;
+      if (!ok) continue;
+      const live = bot.blockAt(targetPos);
+      if (!live) continue;
+      await equipBestToolForBlock(bot, live.name);
+      if (!bot.canDigBlock(live)) continue;
+      await bot.dig(live);
+      got += 1;
+    }
+    return got;
   }
 
   function clearActiveTimer() {
@@ -1410,26 +1521,33 @@ function createTaskManager(options) {
             onChatReply("Inventory bhar gayi! " + gathered + " gather kiye.");
             return;
           }
-          const block = b.findBlock({
+          const positions = b.findBlocks({
             matching: blockDef.id,
-            maxDistance: 24,
+            maxDistance: 28,
+            count: 20,
           });
-          if (!block) {
+          const candidates = positions.filter((p) => !unreachableBlocks.has(posKey(p)));
+          if (!candidates.length) {
             finishTask(taskId, gathered > 0, gathered > 0
-              ? ("Gathered " + gathered + "/" + targetCount + "; none nearby")
-              : ("No " + blockName + " found nearby"));
+              ? ("Gathered " + gathered + "/" + targetCount + "; no reachable ones left")
+              : ("No reachable " + blockName + " found nearby"));
             onChatReply(gathered > 0
-              ? (gathered + " " + blockName + " mil gaye, aur paas mein nahi hain.")
-              : ("Paas mein " + blockName + " nahi mila."));
+              ? (gathered + " " + blockName + " mil gaye, baaki reachable nahi hain.")
+              : ("Paas mein reachable " + blockName + " nahi mila."));
             return;
           }
-
-          configureMovements(b);
-          await b.pathfinder.goto(new goals.GoalNear(block.position.x, block.position.y, block.position.z, 2));
+          candidates.sort((x, y) => b.entity.position.distanceTo(x) - b.entity.position.distanceTo(y));
+          const targetPos = candidates[0];
+          const reached = await gotoWithFallback(b, targetPos, 3, taskId);
           if (isCancelled(taskId)) return;
+          if (!reached) {
+            current.progress = "Skipped unreachable " + blockName + ", trying next...";
+            continue;
+          }
 
-          const liveBlock = b.blockAt(block.position);
+          const liveBlock = b.blockAt(targetPos);
           if (!liveBlock || liveBlock.id !== blockDef.id) continue;
+          await equipBestToolForBlock(b, liveBlock.name);
           if (!b.canDigBlock(liveBlock)) {
             finishTask(taskId, false, "Cannot safely dig " + blockName + " (check tool)");
             onChatReply(blockName + " todne ke liye sahi tool nahi hai.");
@@ -1521,6 +1639,101 @@ function createTaskManager(options) {
     return { ok: true, reply: "Chest ke paas jaake items rakh raha hoon." };
   }
 
+  function countItem(bot, names) {
+    const items = bot.inventory && typeof bot.inventory.items === "function" ? bot.inventory.items() : [];
+    const set = Array.isArray(names) ? names : [names];
+    let total = 0;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i] && set.indexOf(items[i].name) !== -1) total += items[i].count || 0;
+    }
+    return total;
+  }
+
+  function findFirstInventoryItem(bot, predicate) {
+    const items = bot.inventory && typeof bot.inventory.items === "function" ? bot.inventory.items() : [];
+    for (let i = 0; i < items.length; i++) {
+      if (items[i] && predicate(items[i])) return items[i];
+    }
+    return null;
+  }
+
+  async function craftPlanksIfNeeded(bot, minPlanks) {
+    const plankNames = ["oak_planks", "birch_planks", "spruce_planks", "jungle_planks", "acacia_planks", "dark_oak_planks"];
+    let have = countItem(bot, plankNames);
+    while (have < minPlanks) {
+      const logItem = findFirstInventoryItem(bot, (it) => /_log$/.test(it.name));
+      if (!logItem) break;
+      const plankName = logItem.name.replace(/_log$/, "_planks");
+      const plankDef = bot.registry && bot.registry.itemsByName ? bot.registry.itemsByName[plankName] : null;
+      if (!plankDef) break;
+      const recipes = bot.recipesFor(plankDef.id, null, 1, null);
+      if (!recipes || !recipes.length) break;
+      await bot.craft(recipes[0], 1, null);
+      have = countItem(bot, plankNames);
+    }
+    return have;
+  }
+
+  async function craftSticksIfNeeded(bot, minSticks) {
+    const stickDef = bot.registry && bot.registry.itemsByName ? bot.registry.itemsByName.stick : null;
+    if (!stickDef) return 0;
+    let have = countItem(bot, "stick");
+    while (have < minSticks) {
+      const planks = await craftPlanksIfNeeded(bot, 2);
+      if (planks < 2) break;
+      const recipes = bot.recipesFor(stickDef.id, null, 1, null);
+      if (!recipes || !recipes.length) break;
+      await bot.craft(recipes[0], 1, null);
+      have = countItem(bot, "stick");
+    }
+    return have;
+  }
+
+  async function ensureCraftingTable(bot, taskId) {
+    const tableBlockDef = bot.registry && bot.registry.blocksByName ? bot.registry.blocksByName.crafting_table : null;
+    const tableItemDef = bot.registry && bot.registry.itemsByName ? bot.registry.itemsByName.crafting_table : null;
+    if (!tableBlockDef || !tableItemDef) return null;
+
+    let tableBlock = bot.findBlock({ matching: tableBlockDef.id, maxDistance: 24 });
+    if (tableBlock) {
+      const dist = bot.entity.position.distanceTo(tableBlock.position);
+      if (dist > 4) {
+        configureMovements(bot);
+        await bot.pathfinder.goto(new goals.GoalNear(tableBlock.position.x, tableBlock.position.y, tableBlock.position.z, 2));
+        if (isCancelled(taskId)) return null;
+      }
+      return bot.blockAt(tableBlock.position);
+    }
+
+    if (countItem(bot, "crafting_table") < 1) {
+      const planks = await craftPlanksIfNeeded(bot, 4);
+      if (planks < 4) return null;
+      const tableRecipes = bot.recipesFor(tableItemDef.id, null, 1, null);
+      if (!tableRecipes || !tableRecipes.length) return null;
+      await bot.craft(tableRecipes[0], 1, null);
+    }
+
+    const tableItem = findFirstInventoryItem(bot, (it) => it.name === "crafting_table");
+    if (!tableItem) return null;
+
+    const basePos = bot.entity.position.floored();
+    const offsets = [
+      [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1],
+      [1, 0, 1], [-1, 0, -1], [1, 0, -1], [-1, 0, 1],
+    ];
+    for (let i = 0; i < offsets.length; i++) {
+      const spot = basePos.offset(offsets[i][0], offsets[i][1], offsets[i][2]);
+      const below = bot.blockAt(spot.offset(0, -1, 0));
+      const atSpot = bot.blockAt(spot);
+      if (below && below.boundingBox === "block" && atSpot && atSpot.name === "air") {
+        await bot.equip(tableItem, "hand");
+        await bot.placeBlock(below, { x: 0, y: 1, z: 0 });
+        return bot.blockAt(spot);
+      }
+    }
+    return null;
+  }
+
   function startCraftBasic(itemName, count) {
     const bot = getBot();
     if (!bot || !bot.entity) {
@@ -1533,35 +1746,197 @@ function createTaskManager(options) {
       return { ok: false, reply: "Unknown item: " + itemName };
     }
     const qty = Math.max(1, Math.min(4, Number(count) || 1));
-    const tableDef = bot.registry && bot.registry.blocksByName
-      ? bot.registry.blocksByName.crafting_table
-      : null;
-    const craftingTable = tableDef
-      ? bot.findBlock({ matching: tableDef.id, maxDistance: 6 })
-      : null;
+    const needsTable = /^(wooden|stone)_(pickaxe|axe|shovel)$/.test(itemName);
+    const needsSticks = needsTable;
+    const isWoodenTool = /^wooden_(pickaxe|axe|shovel)$/.test(itemName);
+    const isStoneTool = /^stone_(pickaxe|axe|shovel)$/.test(itemName);
 
-    const recipes = bot.recipesFor(itemDef.id, null, qty, craftingTable || null);
-    if (!recipes || !recipes.length) {
-      return { ok: false, reply: itemName + " ke liye materials ya crafting table kam hain." };
-    }
+    const taskId = startTask("CRAFT_BASIC_TOOLS", itemName + " x" + qty, 90000);
+    current.progress = "Preparing materials for " + itemName;
 
-    const taskId = startTask("CRAFT_BASIC_TOOLS", itemName + " x" + qty, 30000);
-    current.progress = "Crafting " + itemName;
-    bot.craft(recipes[0], qty, craftingTable || null)
-      .then(() => {
+    (async () => {
+      try {
+        const b = getBot();
+        if (!b || !b.entity || isCancelled(taskId)) return;
+
+        if (isWoodenTool || itemName === "crafting_table" || itemName === "stick" || itemName === "oak_planks") {
+          const needPlanks = isWoodenTool ? 6 : 4;
+          current.progress = "Checking wood/planks...";
+          let havePlanks = await craftPlanksIfNeeded(b, needPlanks);
+          if (havePlanks < needPlanks && !isCancelled(taskId)) {
+            current.progress = "No enough logs — gathering nearby wood automatically...";
+            const needLogs = Math.min(4, Math.ceil((needPlanks - havePlanks) / 4));
+            await quickGatherAnyLogs(b, needLogs, taskId);
+            if (isCancelled(taskId)) return;
+            await craftPlanksIfNeeded(b, needPlanks);
+          }
+          if (isCancelled(taskId)) return;
+        }
+
+        if (needsSticks) {
+          current.progress = "Crafting sticks...";
+          const sticks = await craftSticksIfNeeded(b, 2 * qty);
+          if (sticks < 2) {
+            finishTask(taskId, false, "Not enough wood/logs to craft sticks");
+            onChatReply("Wood/logs kam hain — pehle thoda wood gather karo!");
+            return;
+          }
+          if (isCancelled(taskId)) return;
+        }
+
+        if (isStoneTool && countItem(b, "cobblestone") < 3) {
+          finishTask(taskId, false, "Not enough cobblestone for " + itemName);
+          onChatReply(itemName + " ke liye kam se kam 3 cobblestone chahiye!");
+          return;
+        }
+
+        let craftingTable = null;
+        if (needsTable) {
+          current.progress = "Finding or placing crafting table...";
+          craftingTable = await ensureCraftingTable(b, taskId);
+          if (isCancelled(taskId)) return;
+          if (!craftingTable) {
+            finishTask(taskId, false, "No crafting table available and not enough planks to make one");
+            onChatReply("Crafting table nahi hai aur planks bhi kam hain — pehle wood do!");
+            return;
+          }
+        }
+
+        current.progress = "Crafting " + itemName + "...";
+        const recipes = b.recipesFor(itemDef.id, null, qty, craftingTable || null);
+        if (!recipes || !recipes.length) {
+          finishTask(taskId, false, "Missing materials for " + itemName);
+          onChatReply(itemName + " ke liye materials abhi bhi kam hain.");
+          return;
+        }
+
+        await b.craft(recipes[0], qty, craftingTable || null);
         if (!isCancelled(taskId)) {
           finishTask(taskId, true, "Crafted " + qty + " " + itemName);
-          onChatReply(qty + " " + itemName + " craft ho gaya!");
+          memory.updateSummary("Crafted " + qty + " " + itemName + ".");
+          onChatReply("Ban gaya! " + qty + " " + itemName + " ready hai.");
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         if (!isCancelled(taskId)) {
           finishTask(taskId, false, "Craft failed: " + err.message);
           onChatReply("Craft nahi ho paya: " + err.message);
         }
-      });
+      }
+    })();
 
-    return { ok: true, reply: itemName + " craft kar raha hoon." };
+    return { ok: true, reply: itemName + " banane ke liye materials check kar raha hoon..." };
+  }
+
+  const HOSTILE_MOBS = ["zombie", "skeleton", "spider", "husk", "drowned", "stray", "cave_spider", "phantom", "witch"];
+  const FOOD_ANIMALS = ["sheep", "cow", "pig", "chicken", "rabbit"];
+
+  async function equipBestWeapon(bot) {
+    if (!bot || !bot.inventory || typeof bot.equip !== "function") return;
+    const pref = [
+      "diamond_sword", "iron_sword", "stone_sword", "wooden_sword",
+      "diamond_axe", "iron_axe", "stone_axe", "wooden_axe",
+    ];
+    const items = bot.inventory.items();
+    for (let i = 0; i < pref.length; i++) {
+      for (let j = 0; j < items.length; j++) {
+        if (items[j] && items[j].name === pref[i]) {
+          try { await bot.equip(items[j], "hand"); } catch (_e) {}
+          return;
+        }
+      }
+    }
+  }
+
+  function findCombatTarget(bot, targetFilter, maxDist, mode) {
+    if (!bot || !bot.entity || !bot.entities) return null;
+    const myPos = bot.entity.position;
+    let best = null;
+    let bestDist = maxDist || 20;
+    const keys = Object.keys(bot.entities);
+    for (let i = 0; i < keys.length; i++) {
+      const e = bot.entities[keys[i]];
+      if (!e || !e.position || e === bot.entity) continue;
+      if (e.type === "player") continue; // NEVER attack players
+      const name = String(e.name || "").toLowerCase();
+      if (!name || name === "villager" || name === "iron_golem" || name === "wolf" || name === "cat" || name === "horse") continue;
+      if (name === "creeper") continue; // Never charge into a creeper!
+
+      let matches = false;
+      if (mode === "food") {
+        matches = targetFilter === "any" ? FOOD_ANIMALS.indexOf(name) !== -1 : name === targetFilter;
+      } else {
+        matches = targetFilter === "hostile" ? HOSTILE_MOBS.indexOf(name) !== -1 : name === targetFilter;
+      }
+      if (!matches) continue;
+      const d = myPos.distanceTo(e.position);
+      if (d < bestDist) {
+        best = e;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  function startCombatTask(targetFilter, count, mode) {
+    const bot = getBot();
+    if (!bot || !bot.entity) {
+      return { ok: false, reply: "Main abhi server se connected nahi hoon." };
+    }
+    const maxKills = Math.max(1, Math.min(5, Number(count) || 1));
+    const taskType = mode === "food" ? "HUNT_FOOD" : "ATTACK_MOB";
+    const taskId = startTask(taskType, targetFilter + " x" + maxKills, 90000);
+    current.progress = (mode === "food" ? "Hunting " : "Fighting ") + targetFilter;
+
+    (async () => {
+      let defeated = 0;
+      try {
+        while (defeated < maxKills && !isCancelled(taskId)) {
+          const b = getBot();
+          if (!b || !b.entity) break;
+          const target = findCombatTarget(b, targetFilter, 22, mode);
+          if (!target) {
+            finishTask(taskId, defeated > 0, defeated > 0 ? ("Defeated " + defeated + " " + targetFilter) : ("No " + targetFilter + " nearby"));
+            onChatReply(defeated > 0 ? (defeated + " " + targetFilter + " ho gaye!") : ("Paas mein koi " + targetFilter + " nahi mila."));
+            return;
+          }
+          await equipBestWeapon(b);
+          const targetId = target.id;
+          const deadline = Date.now() + 25000;
+          while (!isCancelled(taskId) && Date.now() < deadline) {
+            const live = b.entities && b.entities[targetId];
+            if (!live || !live.isValid) {
+              defeated += 1;
+              current.progress = (mode === "food" ? "Hunted " : "Defeated ") + defeated + "/" + maxKills;
+              break;
+            }
+            const dist = b.entity.position.distanceTo(live.position);
+            if (dist > 3.2) {
+              configureMovements(b, false);
+              b.pathfinder.setGoal(new goals.GoalFollow(live, 2), true);
+              await new Promise((r) => setTimeout(r, 350));
+            } else {
+              b.pathfinder.setGoal(null);
+              try {
+                await b.lookAt(live.position.offset(0, live.height ? live.height * 0.8 : 1.0, 0), true);
+                b.attack(live);
+              } catch (_e) {}
+              await new Promise((r) => setTimeout(r, 620));
+            }
+          }
+        }
+        if (!isCancelled(taskId)) {
+          finishTask(taskId, true, (mode === "food" ? "Hunted " : "Defeated ") + defeated + " " + targetFilter);
+          onChatReply("Done! " + defeated + " " + targetFilter + (mode === "food" ? " hunt ho gaye!" : " ko hara diya!"));
+        }
+      } catch (err) {
+        if (!isCancelled(taskId)) {
+          finishTask(taskId, false, "Combat failed: " + err.message);
+          onChatReply("Fight ruk gayi: " + err.message);
+        }
+      }
+    })();
+
+    return { ok: true, reply: (mode === "food" ? "Food ke liye " : "Safety ke liye ") + targetFilter + " dhoondh raha hoon!" };
   }
 
   function getStatus() {
@@ -1583,6 +1958,9 @@ function createTaskManager(options) {
     startGather,
     startStoreItems,
     startCraftBasic,
+    startCombatTask,
+    findCombatTarget,
+    equipBestWeapon,
     cancelTask,
     getStatus,
     isRunning: () => current.state === "running",
@@ -1642,10 +2020,28 @@ function createSurvivalMonitor(options) {
         taskManager.cancelTask("low_health_interrupt");
       }
     }
+    if (food <= 14 && bot.inventory && typeof bot.consume === "function" && !bot._aiEating) {
+      const edibleNames = ["cooked_beef", "cooked_porkchop", "cooked_chicken", "bread", "baked_potato", "apple", "carrot"];
+      const items = bot.inventory.items();
+      let foodItem = null;
+      for (let i = 0; i < edibleNames.length && !foodItem; i++) {
+        for (let j = 0; j < items.length; j++) {
+          if (items[j] && items[j].name === edibleNames[i]) { foodItem = items[j]; break; }
+        }
+      }
+      if (foodItem) {
+        bot._aiEating = true;
+        bot.equip(foodItem, "hand")
+          .then(() => bot.consume())
+          .then(() => { logger.info("survival", "Auto-ate " + foodItem.name); })
+          .catch(() => {})
+          .finally(() => { bot._aiEating = false; });
+      }
+    }
     if (food <= 6) {
       addAlert("food", "Low food: " + Math.round(food) + "/20", 30000);
     }
-    if (inWater && oxygen <= 6) {
+    if (inWater && oxygen <= 12) {
       addAlert("oxygen", "Low oxygen in water: " + Math.round(oxygen) + "/20", 10000);
       try {
         bot.setControlState("jump", true);
@@ -1658,6 +2054,26 @@ function createSurvivalMonitor(options) {
       }
       if (taskManager.isRunning()) {
         taskManager.cancelTask("low_oxygen_interrupt");
+      }
+    }
+
+    // Self-defense against nearby hostile mobs (skip creepers, players, villagers, pets)
+    if (!taskManager.isRunning() && typeof taskManager.findCombatTarget === "function") {
+      const threat = taskManager.findCombatTarget(bot, "hostile", 5.5, "hostile");
+      if (threat) {
+        addAlert("combat", "Self-defense engaged against " + (threat.name || "mob"), 15000);
+        taskManager.startCombatTask(threat.name || "hostile", 1, "hostile");
+      }
+    }
+    // Creeper proximity alert (keep distance instead of charging)
+    if (bot.entities) {
+      const eKeys = Object.keys(bot.entities);
+      for (let ci = 0; ci < eKeys.length; ci++) {
+        const ce = bot.entities[eKeys[ci]];
+        if (ce && ce.name === "creeper" && ce.position && bot.entity.position.distanceTo(ce.position) < 6) {
+          addAlert("creeper", "Creeper nearby! Keeping safe distance.", 15000);
+          break;
+        }
       }
     }
 
@@ -1738,6 +2154,21 @@ function parseDeterministic(text) {
   if (lower === "gather wood" || lower === "wood lao" || lower === "lakdi lao") {
     return { action: { type: "GATHER_BLOCKS", args: { block: "oak_log", count: 8 } }, reply: null };
   }
+  const toolMatch = lower.match(/(wooden|stone)\s+(pickaxe|axe|shovel)/);
+  if (toolMatch) {
+    return { action: { type: "CRAFT_BASIC_TOOLS", args: { item: toolMatch[1] + "_" + toolMatch[2], count: 1 } }, reply: null };
+  }
+  if (lower.indexOf("crafting table") !== -1 && (lower.indexOf("banao") !== -1 || lower.indexOf("make") !== -1 || lower.indexOf("craft") !== -1)) {
+    return { action: { type: "CRAFT_BASIC_TOOLS", args: { item: "crafting_table", count: 1 } }, reply: null };
+  }
+  const mobMatch = lower.match(/(zombie|skeleton|spider|husk|drowned|stray)/);
+  if (mobMatch && (lower.indexOf("maar") !== -1 || lower.indexOf("kill") !== -1 || lower.indexOf("attack") !== -1 || lower.indexOf("fight") !== -1)) {
+    return { action: { type: "ATTACK_MOB", args: { target: mobMatch[1], count: 1 } }, reply: null };
+  }
+  const animalMatch = lower.match(/(sheep|cow|pig|chicken)/);
+  if (animalMatch && (lower.indexOf("maar") !== -1 || lower.indexOf("kill") !== -1 || lower.indexOf("hunt") !== -1 || lower.indexOf("food") !== -1 || lower.indexOf("khana") !== -1)) {
+    return { action: { type: "HUNT_FOOD", args: { target: animalMatch[1], count: 2 } }, reply: null };
+  }
   return null;
 }
 
@@ -1756,7 +2187,18 @@ function createCommandGateway(options) {
     const f = typeof bot.food === "number" ? Math.round(bot.food) : "?";
     const t = taskManager.getStatus();
     const taskPart = t.state === "running" ? t.type : "idle";
-    return "HP " + h + "/20, Food " + f + "/20, Pos " + Math.round(p.x) + "," + Math.round(p.y) + "," + Math.round(p.z) + " (" + taskPart + ")";
+    let invText = "empty";
+    try {
+      const items = bot.inventory && bot.inventory.items ? bot.inventory.items() : [];
+      const counts = {};
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it && it.name) counts[it.name] = (counts[it.name] || 0) + (it.count || 0);
+      }
+      const list = Object.keys(counts).slice(0, 10).map((k) => k + "x" + counts[k]);
+      if (list.length) invText = list.join(", ");
+    } catch (_e) {}
+    return "HP " + h + "/20, Food " + f + "/20, Pos " + Math.round(p.x) + "," + Math.round(p.y) + "," + Math.round(p.z) + ", Task " + taskPart + ", Inv: " + invText;
   }
 
   async function executeAction(action, playerName, aiReply) {
@@ -1816,6 +2258,14 @@ function createCommandGateway(options) {
     }
     if (type === "CRAFT_BASIC_TOOLS") {
       const res = taskManager.startCraftBasic(args.item || "wooden_pickaxe", args.count || 1);
+      return { accepted: res.ok, reply: res.ok ? (aiReply || res.reply) : res.reply };
+    }
+    if (type === "ATTACK_MOB") {
+      const res = taskManager.startCombatTask(args.target || "hostile", args.count || 1, "hostile");
+      return { accepted: res.ok, reply: res.ok ? (aiReply || res.reply) : res.reply };
+    }
+    if (type === "HUNT_FOOD") {
+      const res = taskManager.startCombatTask(args.target || "any", args.count || 2, "food");
       return { accepted: res.ok, reply: res.ok ? (aiReply || res.reply) : res.reply };
     }
     if (type === "REMEMBER_FACT") {
