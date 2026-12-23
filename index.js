@@ -896,8 +896,11 @@ function createAiRouter(options) {
         { role: "user", content: userMsg },
       ],
       temperature: 0.2,
-      max_tokens: 320,
+      max_tokens: 1024,
     };
+    if (provider.name === "nvidia") {
+      payload.chat_template_kwargs = { enable_thinking: false };
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -920,13 +923,25 @@ function createAiRouter(options) {
       }
 
       const data = await res.json();
-      const content = data && data.choices && data.choices[0] && data.choices[0].message
-        ? data.choices[0].message.content
-        : "";
+      const msgObj = data && data.choices && data.choices[0] && data.choices[0].message
+        ? data.choices[0].message
+        : null;
+      const content = msgObj && typeof msgObj.content === "string" ? msgObj.content : "";
       const parsed = extractJsonObject(content);
-      const sanitized = sanitizeResponse(parsed);
+      let sanitized = sanitizeResponse(parsed);
       if (!sanitized) {
-        throw new Error(provider.name + " returned invalid JSON");
+        const cleaned = content
+          .replace(/<think>[\s\S]*?<\/think>/gi, "")
+          .replace(/```[\s\S]*?```/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (cleaned && cleaned.indexOf("{") === -1) {
+          logger.warn("ai", provider.name + " returned plain text instead of JSON; treating as NONE action.");
+          sanitized = { reply: cleaned.slice(0, 140), action: { type: "NONE", args: {} } };
+        } else {
+          logger.warn("ai", provider.name + " bad JSON raw: " + content.slice(0, 160));
+          throw new Error(provider.name + " returned invalid JSON");
+        }
       }
       return {
         provider: provider.name,
