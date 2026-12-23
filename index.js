@@ -1,18 +1,1865 @@
 "use strict";
 
+// Minecraft AI Buddy — Single-file bundled index.js (no ./lib/ folder required)
+
+const { createLogger } = (function() {
+  const module = { exports: {} };
+  const exports = module.exports;
+function buildSecretList() {
+  const keys = [
+    "NVIDIA_API_KEY",
+    "GROQ_API_KEY",
+    "GH_TOKEN",
+    "DASHBOARD_PASSWORD",
+    "SESSION_SECRET",
+  ];
+  const secrets = [];
+  for (let i = 0; i < keys.length; i++) {
+    const val = process.env[keys[i]];
+    if (val && String(val).length >= 4) {
+      secrets.push(String(val));
+    }
+  }
+  return secrets;
+}
+
+function redact(input) {
+  let text = String(input == null ? "" : input);
+  const secrets = buildSecretList();
+  for (let i = 0; i < secrets.length; i++) {
+    const s = secrets[i];
+    if (text.indexOf(s) !== -1) {
+      text = text.split(s).join("[REDACTED]");
+    }
+  }
+  // Redact common bearer/token patterns defensively
+  text = text.replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, "Bearer [REDACTED]");
+  text = text.replace(/nvapi-[A-Za-z0-9._\-]+/gi, "nvapi-[REDACTED]");
+  text = text.replace(/ghp_[A-Za-z0-9]+/gi, "ghp_[REDACTED]");
+  text = text.replace(/github_pat_[A-Za-z0-9_]+/gi, "github_pat_[REDACTED]");
+  text = text.replace(/gsk_[A-Za-z0-9]+/gi, "gsk_[REDACTED]");
+  return text;
+}
+
+function createLogger(maxEntries) {
+  const limit = Number(maxEntries) || 200;
+  let nextId = 1;
+  const entries = [];
+
+  function push(level, source, message) {
+    const item = {
+      id: nextId++,
+      time: new Date().toISOString(),
+      level: String(level || "info"),
+      source: String(source || "app"),
+      message: redact(message),
+    };
+    entries.push(item);
+    if (entries.length > limit) {
+      entries.splice(0, entries.length - limit);
+    }
+    const line = "[" + item.time + "] [" + item.level.toUpperCase() + "] [" + item.source + "] " + item.message;
+    if (item.level === "error") {
+      console.error(line);
+    } else if (item.level === "warn") {
+      console.warn(line);
+    } else {
+      console.log(line);
+    }
+    return item;
+  }
+
+  return {
+    info: (source, message) => push("info", source, message),
+    warn: (source, message) => push("warn", source, message),
+    error: (source, message) => push("error", source, message),
+    chat: (source, message) => push("chat", source, message),
+    redact,
+    getRecent(count) {
+      const n = Math.min(Math.max(Number(count) || 50, 1), limit);
+      return entries.slice(-n);
+    },
+  };
+}
+
+module.exports = { createLogger, redact };
+  return module.exports;
+})();
+
+const { createAuth, createRateLimiter } = (function() {
+  const module = { exports: {} };
+  const exports = module.exports;
+const crypto = require("crypto");
+
+const COOKIE_NAME = "buddy_session";
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function parseCookies(cookieHeader) {
+  const out = {};
+  if (!cookieHeader) return out;
+  const parts = String(cookieHeader).split(";");
+  for (let i = 0; i < parts.length; i++) {
+    const idx = parts[i].indexOf("=");
+    if (idx === -1) continue;
+    const key = parts[i].slice(0, idx).trim();
+    const val = parts[i].slice(idx + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch (_err) {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+function safeEqual(a, b) {
+  const ba = Buffer.from(String(a || ""), "utf8");
+  const bb = Buffer.from(String(b || ""), "utf8");
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+function signToken(payloadB64, secret) {
+  return crypto.createHmac("sha256", secret).update(payloadB64).digest("base64url");
+}
+
+function createAuth(options) {
+  const password = String(options.password || "");
+  const secret = String(options.secret || crypto.randomBytes(32).toString("hex"));
+  const isConfigured = password.length > 0;
+  const secureCookie = Boolean(options.secureCookie);
+
+  function createSessionToken() {
+    const payload = {
+      iat: Date.now(),
+      exp: Date.now() + SESSION_TTL_MS,
+      nonce: crypto.randomBytes(8).toString("hex"),
+    };
+    const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+    const sig = signToken(payloadB64, secret);
+    return payloadB64 + "." + sig;
+  }
+
+  function verifySessionToken(token) {
+    if (!token || typeof token !== "string") return false;
+    const dot = token.indexOf(".");
+    if (dot === -1) return false;
+    const payloadB64 = token.slice(0, dot);
+    const sig = token.slice(dot + 1);
+    const expected = signToken(payloadB64, secret);
+    if (!safeEqual(sig, expected)) return false;
+    try {
+      const parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+      if (!parsed || typeof parsed.exp !== "number") return false;
+      return Date.now() < parsed.exp;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function verifyPassword(candidate) {
+    if (!isConfigured) return false;
+    return safeEqual(candidate, password);
+  }
+
+  function isAuthenticated(req) {
+    if (!isConfigured) return false;
+    const cookies = parseCookies(req.headers.cookie);
+    if (cookies[COOKIE_NAME] && verifySessionToken(cookies[COOKIE_NAME])) {
+      return true;
+    }
+    const authHeader = req.headers.authorization || "";
+    if (authHeader.indexOf("Bearer ") === 0) {
+      const token = authHeader.slice(7).trim();
+      if (verifyPassword(token) || verifySessionToken(token)) return true;
+    }
+    return false;
+  }
+
+  function setSessionCookie(res, token) {
+    const parts = [
+      COOKIE_NAME + "=" + encodeURIComponent(token),
+      "Path=/",
+      "HttpOnly",
+      "SameSite=Lax",
+      "Max-Age=" + Math.floor(SESSION_TTL_MS / 1000),
+    ];
+    if (secureCookie) parts.push("Secure");
+    res.setHeader("Set-Cookie", parts.join("; "));
+  }
+
+  function clearSessionCookie(res) {
+    const parts = [COOKIE_NAME + "=", "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0"];
+    if (secureCookie) parts.push("Secure");
+    res.setHeader("Set-Cookie", parts.join("; "));
+  }
+
+  function requireAuth(req, res, next) {
+    if (!isConfigured) {
+      return res.status(503).json({
+        error: "DASHBOARD_PASSWORD is not configured on the server.",
+      });
+    }
+    if (!isAuthenticated(req)) {
+      return res.status(401).json({ error: "Authentication required." });
+    }
+    return next();
+  }
+
+  return {
+    isConfigured,
+    isAuthenticated,
+    verifyPassword,
+    createSessionToken,
+    setSessionCookie,
+    clearSessionCookie,
+    requireAuth,
+  };
+}
+
+function createRateLimiter(options) {
+  const windowMs = Number(options.windowMs) || 60000;
+  const maxRequests = Number(options.maxRequests) || 60;
+  const buckets = new Map();
+
+  function cleanup(now) {
+    if (buckets.size < 500) return;
+    for (const [key, entry] of buckets.entries()) {
+      if (now >= entry.resetAt) buckets.delete(key);
+    }
+  }
+
+  return function rateLimit(req, res, next) {
+    const now = Date.now();
+    cleanup(now);
+    const ip = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown")
+      .toString()
+      .split(",")[0]
+      .trim();
+    let entry = buckets.get(ip);
+    if (!entry || now >= entry.resetAt) {
+      entry = { count: 0, resetAt: now + windowMs };
+      buckets.set(ip, entry);
+    }
+    entry.count += 1;
+    if (entry.count > maxRequests) {
+      return res.status(429).json({ error: "Too many requests. Please slow down." });
+    }
+    return next();
+  };
+}
+
+module.exports = { createAuth, createRateLimiter, parseCookies };
+  return module.exports;
+})();
+
+const { createMemoryManager } = (function() {
+  const module = { exports: {} };
+  const exports = module.exports;
+const fs = require("fs");
+const path = require("path");
+
+const MEMORY_FILES = {
+  locations: "memory/locations.json",
+  facts: "memory/facts.json",
+  summary: "memory/summary.txt",
+};
+
+const MAX_FACTS = 20;
+const MAX_SUMMARY_LINES = 5;
+const BASE_BACKOFF_MS = 15000;
+const MAX_BACKOFF_MS = 5 * 60 * 1000;
+const MAX_CONFLICT_RETRIES = 3;
+
+function safeReadLocal(rootDir, relPath, fallback) {
+  try {
+    return fs.readFileSync(path.join(rootDir, relPath), "utf8");
+  } catch (_err) {
+    return fallback;
+  }
+}
+
+function safeWriteLocal(rootDir, relPath, content) {
+  try {
+    const full = path.join(rootDir, relPath);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content, "utf8");
+  } catch (_err) {
+    // Ephemeral disk write failure is non-fatal
+  }
+}
+
+function parseJsonSafe(raw, fallback) {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : fallback;
+  } catch (_err) {
+    return fallback;
+  }
+}
+
+function createMemoryManager(options) {
+  const rootDir = options.rootDir || process.cwd();
+  const logger = options.logger;
+  const syncIntervalMs = Number(options.syncIntervalMs) || 600000; // 10 minutes
+  const ghToken = String(options.ghToken || "").trim();
+  const ghRepo = String(options.ghRepo || "").trim();
+  const ghBranch = String(options.ghBranch || "main").trim();
+  const githubEnabled = Boolean(ghToken && ghRepo && ghRepo.indexOf("/") !== -1);
+
+  // In-memory cache
+  const cache = {
+    locations: parseJsonSafe(
+      safeReadLocal(rootDir, MEMORY_FILES.locations, '{"locations":{}}'),
+      { locations: {} }
+    ),
+    facts: parseJsonSafe(
+      safeReadLocal(rootDir, MEMORY_FILES.facts, '{"facts":[]}'),
+      { facts: [] }
+    ),
+    summary: safeReadLocal(
+      rootDir,
+      MEMORY_FILES.summary,
+      "Session initialized. No durable events recorded yet.\n"
+    ).trim(),
+  };
+
+  if (!cache.locations.locations || typeof cache.locations.locations !== "object") {
+    cache.locations = { locations: {} };
+  }
+  if (!Array.isArray(cache.facts.facts)) {
+    cache.facts = { facts: [] };
+  }
+
+  // Version & dirty tracking per file key
+  const versions = { locations: 0, facts: 0, summary: 0 };
+  const dirty = { locations: false, facts: false, summary: false };
+
+  let lastSuccessfulCommitAt = null;
+  let lastError = null;
+  let isSyncing = false;
+  let pendingHighPriority = false;
+  let backoffFailures = 0;
+  let backoffUntil = 0;
+  let timer = null;
+  let syncWaiters = [];
+
+  function serializeFile(key) {
+    if (key === "locations") return JSON.stringify(cache.locations, null, 2) + "\n";
+    if (key === "facts") return JSON.stringify(cache.facts, null, 2) + "\n";
+    return String(cache.summary || "").trim() + "\n";
+  }
+
+  function getDirtyList() {
+    const out = [];
+    if (dirty.locations) out.push(MEMORY_FILES.locations);
+    if (dirty.facts) out.push(MEMORY_FILES.facts);
+    if (dirty.summary) out.push(MEMORY_FILES.summary);
+    return out;
+  }
+
+  function hasDirty() {
+    return dirty.locations || dirty.facts || dirty.summary;
+  }
+
+  function markDirty(key) {
+    versions[key] += 1;
+    dirty[key] = true;
+    safeWriteLocal(rootDir, MEMORY_FILES[key], serializeFile(key));
+  }
+
+  async function ghRequest(method, apiPath, body) {
+    const url = "https://api.github.com/repos/" + ghRepo + apiPath;
+    const headers = {
+      Accept: "application/vnd.github+json",
+      Authorization: "Bearer " + ghToken,
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "minecraft-ai-buddy",
+    };
+    const fetchOpts = { method, headers };
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      fetchOpts.body = JSON.stringify(body);
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    fetchOpts.signal = controller.signal;
+    try {
+      const res = await fetch(url, fetchOpts);
+      const text = await res.text();
+      let data = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch (_err) {
+        data = { message: text };
+      }
+      if (!res.ok) {
+        const msg = (data && data.message) ? data.message : ("HTTP " + res.status);
+        const err = new Error("GitHub API " + res.status + ": " + msg);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async function commitToGitHub(snapshotFiles, commitMessage) {
+    for (let attempt = 1; attempt <= MAX_CONFLICT_RETRIES; attempt++) {
+      try {
+        // 1. Read branch ref
+        const refData = await ghRequest("GET", "/git/ref/heads/" + encodeURIComponent(ghBranch));
+        const parentSha = refData.object.sha;
+
+        // 2. Read parent commit to get base tree SHA
+        const parentCommit = await ghRequest("GET", "/git/commits/" + parentSha);
+        const baseTreeSha = parentCommit.tree.sha;
+
+        // 3. Create blobs for changed memory files only
+        const treeEntries = [];
+        for (let i = 0; i < snapshotFiles.length; i++) {
+          const item = snapshotFiles[i];
+          const blob = await ghRequest("POST", "/git/blobs", {
+            content: item.content,
+            encoding: "utf-8",
+          });
+          treeEntries.push({
+            path: item.path,
+            mode: "100644",
+            type: "blob",
+            sha: blob.sha,
+          });
+        }
+
+        // 4. Create new tree based on latest base tree
+        const newTree = await ghRequest("POST", "/git/trees", {
+          base_tree: baseTreeSha,
+          tree: treeEntries,
+        });
+
+        // 5. Create single logical commit
+        const newCommit = await ghRequest("POST", "/git/commits", {
+          message: commitMessage,
+          tree: newTree.sha,
+          parents: [parentSha],
+        });
+
+        // 6. Update branch reference
+        await ghRequest("PATCH", "/git/refs/heads/" + encodeURIComponent(ghBranch), {
+          sha: newCommit.sha,
+          force: false,
+        });
+
+        return { ok: true, sha: newCommit.sha };
+      } catch (err) {
+        const isConflict = err.status === 409 || err.status === 422;
+        if (isConflict && attempt < MAX_CONFLICT_RETRIES) {
+          logger.warn("memory", "GitHub ref conflict, retrying (" + attempt + "/" + MAX_CONFLICT_RETRIES + ")");
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new Error("GitHub commit failed after retries");
+  }
+
+  function resolveWaiters(result) {
+    const waiters = syncWaiters.splice(0, syncWaiters.length);
+    for (let i = 0; i < waiters.length; i++) {
+      waiters[i](result);
+    }
+  }
+
+  function scheduleNextCheck() {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (!githubEnabled) return;
+
+    const now = Date.now();
+    let delay = syncIntervalMs;
+    if (backoffUntil > now) {
+      delay = backoffUntil - now;
+    } else if (lastSuccessfulCommitAt !== null) {
+      const elapsed = now - lastSuccessfulCommitAt;
+      delay = Math.max(1000, syncIntervalMs - elapsed);
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      if (hasDirty()) {
+        processQueue("batch");
+      } else {
+        scheduleNextCheck();
+      }
+    }, Math.min(delay, syncIntervalMs));
+  }
+
+  async function processQueue(reason) {
+    if (!githubEnabled) {
+      const skipped = { ok: false, skipped: true, error: "GitHub sync not configured" };
+      resolveWaiters(skipped);
+      return skipped;
+    }
+    if (isSyncing) {
+      if (reason === "high_priority") {
+        pendingHighPriority = true;
+      }
+      return new Promise((resolve) => {
+        syncWaiters.push(resolve);
+      });
+    }
+    if (!hasDirty()) {
+      const clean = { ok: true, noop: true };
+      resolveWaiters(clean);
+      scheduleNextCheck();
+      return clean;
+    }
+
+    isSyncing = true;
+    const keysToSend = ["locations", "facts", "summary"].filter((k) => dirty[k]);
+    const snapshotVersions = {};
+    const snapshotFiles = [];
+    for (let i = 0; i < keysToSend.length; i++) {
+      const key = keysToSend[i];
+      snapshotVersions[key] = versions[key];
+      snapshotFiles.push({
+        key,
+        path: MEMORY_FILES[key],
+        content: serializeFile(key),
+      });
+    }
+
+    const label = reason === "high_priority" ? "priority" : (reason === "shutdown" ? "shutdown" : "batch");
+    const msg = "chore(memory): " + label + " sync (" + keysToSend.join(", ") + ")";
+
+    try {
+      const res = await commitToGitHub(snapshotFiles, msg);
+      // Clear dirty flag ONLY if version hasn't changed during upload
+      for (let i = 0; i < keysToSend.length; i++) {
+        const key = keysToSend[i];
+        if (versions[key] === snapshotVersions[key]) {
+          dirty[key] = false;
+        }
+      }
+      lastSuccessfulCommitAt = Date.now();
+      lastError = null;
+      backoffFailures = 0;
+      backoffUntil = 0;
+      logger.info("memory", "Committed " + keysToSend.join(", ") + " (" + res.sha.slice(0, 7) + ")");
+      resolveWaiters({ ok: true, sha: res.sha });
+      return { ok: true, sha: res.sha };
+    } catch (err) {
+      backoffFailures += 1;
+      const backoff = Math.min(BASE_BACKOFF_MS * Math.pow(2, backoffFailures - 1), MAX_BACKOFF_MS);
+      backoffUntil = Date.now() + backoff;
+      lastError = logger.redact(err.message);
+      logger.warn("memory", "Commit failed (retrying in " + Math.round(backoff / 1000) + "s): " + lastError);
+      resolveWaiters({ ok: false, error: lastError });
+      return { ok: false, error: lastError };
+    } finally {
+      isSyncing = false;
+      if (pendingHighPriority && hasDirty()) {
+        pendingHighPriority = false;
+        setImmediate(() => {
+          processQueue("high_priority");
+        });
+      } else {
+        scheduleNextCheck();
+      }
+    }
+  }
+
+  async function saveLocation(name, data, priority) {
+    const cleanName = String(name || "").trim().toLowerCase().replace(/[^a-z0-9_\- ]/g, "").slice(0, 32);
+    if (!cleanName) throw new Error("Invalid location name");
+    const nowIso = new Date().toISOString();
+    const existing = cache.locations.locations[cleanName];
+    cache.locations.locations[cleanName] = {
+      name: cleanName,
+      x: Math.round(Number(data.x)),
+      y: Math.round(Number(data.y)),
+      z: Math.round(Number(data.z)),
+      dimension: String(data.dimension || "overworld"),
+      note: data.note ? String(data.note).slice(0, 120) : "",
+      createdAt: existing && existing.createdAt ? existing.createdAt : nowIso,
+      updatedAt: nowIso,
+    };
+    markDirty("locations");
+    if (priority !== false) {
+      const result = await processQueue("high_priority");
+      return {
+        saved: cache.locations.locations[cleanName],
+        committed: Boolean(result && result.ok),
+        pending: !(result && result.ok),
+        error: result && result.error ? result.error : null,
+      };
+    }
+    scheduleNextCheck();
+    return { saved: cache.locations.locations[cleanName], committed: false, pending: true, error: null };
+  }
+
+  function getLocation(name) {
+    const cleanName = String(name || "").trim().toLowerCase().replace(/[^a-z0-9_\- ]/g, "");
+    return cache.locations.locations[cleanName] || null;
+  }
+
+  function listLocations() {
+    return Object.assign({}, cache.locations.locations);
+  }
+
+  async function rememberFact(text, highPriority) {
+    const clean = String(text || "").trim().slice(0, 180);
+    if (!clean) throw new Error("Fact text is empty");
+    cache.facts.facts.push({
+      text: clean,
+      at: new Date().toISOString(),
+    });
+    if (cache.facts.facts.length > MAX_FACTS) {
+      cache.facts.facts = cache.facts.facts.slice(-MAX_FACTS);
+    }
+    markDirty("facts");
+    if (highPriority) {
+      const result = await processQueue("high_priority");
+      return {
+        fact: clean,
+        committed: Boolean(result && result.ok),
+        pending: !(result && result.ok),
+        error: result && result.error ? result.error : null,
+      };
+    }
+    scheduleNextCheck();
+    return { fact: clean, committed: false, pending: true, error: null };
+  }
+
+  function updateSummary(line) {
+    const clean = String(line || "").trim().slice(0, 160);
+    if (!clean) return;
+    const lines = String(cache.summary || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    lines.push(clean);
+    cache.summary = lines.slice(-MAX_SUMMARY_LINES).join("\n");
+    markDirty("summary");
+    scheduleNextCheck();
+  }
+
+  function getStatus() {
+    const dirtyFiles = getDirtyList();
+    return {
+      githubEnabled,
+      repo: githubEnabled ? ghRepo : null,
+      branch: githubEnabled ? ghBranch : null,
+      lastSuccessfulCommitAt: lastSuccessfulCommitAt ? new Date(lastSuccessfulCommitAt).toISOString() : null,
+      syncing: isSyncing,
+      dirtyFiles,
+      status: !githubEnabled
+        ? "local_only"
+        : (isSyncing ? "syncing" : (lastError ? "error" : (dirtyFiles.length ? "pending" : "synced"))),
+      lastError,
+      intervalMs: syncIntervalMs,
+      locationCount: Object.keys(cache.locations.locations).length,
+      factCount: cache.facts.facts.length,
+    };
+  }
+
+  function getPromptContext() {
+    const locs = Object.keys(cache.locations.locations);
+    const recentFacts = cache.facts.facts.slice(-6).map((f) => f.text);
+    return {
+      savedLocations: locs,
+      facts: recentFacts,
+      summary: cache.summary,
+    };
+  }
+
+  async function flushOnShutdown() {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (!githubEnabled || !hasDirty()) return;
+    await Promise.race([
+      processQueue("shutdown"),
+      new Promise((resolve) => setTimeout(resolve, 6000)),
+    ]);
+  }
+
+  // Initialize commit-relative anchor at startup if remote is enabled
+  if (githubEnabled) {
+    lastSuccessfulCommitAt = Date.now();
+    scheduleNextCheck();
+  }
+
+  return {
+    saveLocation,
+    getLocation,
+    listLocations,
+    rememberFact,
+    updateSummary,
+    getStatus,
+    getPromptContext,
+    flushNow: () => processQueue("high_priority"),
+    flushOnShutdown,
+  };
+}
+
+module.exports = { createMemoryManager, MEMORY_FILES };
+  return module.exports;
+})();
+
+const { createAiRouter } = (function() {
+  const module = { exports: {} };
+  const exports = module.exports;
+const ALLOWED_ACTIONS = [
+  "NONE",
+  "FOLLOW",
+  "STOP",
+  "STATUS",
+  "SAVE_LOCATION",
+  "GOTO_LOCATION",
+  "GATHER_BLOCKS",
+  "STORE_ITEMS",
+  "CRAFT_BASIC_TOOLS",
+  "REMEMBER_FACT",
+  "CANCEL_TASK",
+];
+
+const ALLOWED_BLOCKS = [
+  "oak_log",
+  "birch_log",
+  "spruce_log",
+  "jungle_log",
+  "acacia_log",
+  "dark_oak_log",
+  "cobblestone",
+  "stone",
+  "dirt",
+  "sand",
+  "coal_ore",
+  "iron_ore",
+];
+
+const ALLOWED_TOOLS = [
+  "wooden_pickaxe",
+  "stone_pickaxe",
+  "wooden_axe",
+  "stone_axe",
+  "wooden_shovel",
+  "stone_shovel",
+  "crafting_table",
+  "stick",
+  "oak_planks",
+];
+
+function extractJsonObject(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  let text = raw.trim();
+  // Strip optional markdown code fences
+  text = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  try {
+    return JSON.parse(text);
+  } catch (_err) {
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(text.slice(start, end + 1));
+      } catch (_err2) {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+function clampInt(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function sanitizeResponse(parsed) {
+  if (!parsed || typeof parsed !== "object") return null;
+  let reply = String(parsed.reply || "Samajh gaya!").trim();
+  if (reply.length > 140) reply = reply.slice(0, 140);
+
+  const actionObj = parsed.action && typeof parsed.action === "object" ? parsed.action : {};
+  const type = String(actionObj.type || "NONE").toUpperCase().trim();
+  if (ALLOWED_ACTIONS.indexOf(type) === -1) {
+    return {
+      reply: "Yeh action allowed nahi hai.",
+      action: { type: "NONE", args: {} },
+    };
+  }
+
+  const rawArgs = actionObj.args && typeof actionObj.args === "object" ? actionObj.args : {};
+  const args = {};
+
+  if (type === "SAVE_LOCATION" || type === "GOTO_LOCATION") {
+    const name = String(rawArgs.name || "home")
+      .toLowerCase()
+      .replace(/[^a-z0-9_\- ]/g, "")
+      .trim()
+      .slice(0, 32);
+    args.name = name || "home";
+  } else if (type === "GATHER_BLOCKS") {
+    const block = String(rawArgs.block || "oak_log").toLowerCase().trim();
+    args.block = ALLOWED_BLOCKS.indexOf(block) !== -1 ? block : "oak_log";
+    args.count = clampInt(rawArgs.count, 1, 32, 8);
+  } else if (type === "CRAFT_BASIC_TOOLS") {
+    const item = String(rawArgs.item || "wooden_pickaxe").toLowerCase().trim();
+    args.item = ALLOWED_TOOLS.indexOf(item) !== -1 ? item : "wooden_pickaxe";
+    args.count = clampInt(rawArgs.count, 1, 4, 1);
+  } else if (type === "REMEMBER_FACT") {
+    args.text = String(rawArgs.text || "").trim().slice(0, 180);
+  } else if (type === "STORE_ITEMS") {
+    const loc = String(rawArgs.location || "chest")
+      .toLowerCase()
+      .replace(/[^a-z0-9_\- ]/g, "")
+      .trim()
+      .slice(0, 32);
+    args.location = loc || "chest";
+  }
+
+  return {
+    reply,
+    action: { type, args },
+  };
+}
+
+function buildSystemPrompt(context) {
+  const locList = (context.savedLocations && context.savedLocations.length)
+    ? context.savedLocations.join(", ")
+    : "none";
+  const facts = (context.facts && context.facts.length)
+    ? context.facts.join(" | ")
+    : "none";
+
+  return [
+    "You are AI_Buddy, a friendly Hinglish/English Minecraft survival companion (non-combat MVP).",
+    "Reply ONLY with valid JSON matching this exact shape (no markdown, no extra text):",
+    '{"reply":"<=15 words friendly Hinglish/English reply","action":{"type":"ACTION_NAME","args":{}}}',
+    "Allowed action types:",
+    "- NONE (casual chat or questions)",
+    "- FOLLOW",
+    "- STOP",
+    "- STATUS",
+    '- SAVE_LOCATION args:{"name":"home|base|chest|mine|custom"}',
+    '- GOTO_LOCATION args:{"name":"saved_location_name"}',
+    '- GATHER_BLOCKS args:{"block":"' + ALLOWED_BLOCKS.join("|") + '","count":1-32}',
+    '- STORE_ITEMS args:{"location":"chest"}',
+    '- CRAFT_BASIC_TOOLS args:{"item":"' + ALLOWED_TOOLS.join("|") + '","count":1-4}',
+    '- REMEMBER_FACT args:{"text":"short durable minecraft fact"}',
+    "- CANCEL_TASK",
+    "Rules:",
+    "- Never propose combat, attacking, weapons, or shields.",
+    "- Keep reply concise (<=15 words).",
+    "- Saved locations: " + locList,
+    "- Recent facts: " + facts,
+  ].join("\n");
+}
+
+function createAiRouter(options) {
+  const logger = options.logger;
+  const timeoutMs = Number(options.timeoutMs) || 15000;
+
+  const providers = [
+    {
+      name: "nvidia",
+      apiKey: String(options.nvidiaApiKey || "").trim(),
+      baseUrl: String(options.nvidiaBaseUrl || "https://integrate.api.nvidia.com/v1").replace(/\/+$/, ""),
+      model: String(options.nvidiaModel || "nvidia/nemotron-3.5-lightning-30b-a3b").trim(),
+    },
+    {
+      name: "groq",
+      apiKey: String(options.groqApiKey || "").trim(),
+      baseUrl: String(options.groqBaseUrl || "https://api.groq.com/openai/v1").replace(/\/+$/, ""),
+      model: String(options.groqModel || "llama-3.3-70b-versatile").trim(),
+    },
+  ];
+
+  async function callProvider(provider, systemPrompt, userText, playerName, stateHint) {
+    const url = provider.baseUrl + "/chat/completions";
+    const userMsg = "Player (" + (playerName || "user") + "): " + userText + "\nCurrent bot state: " + stateHint;
+    const payload = {
+      model: provider.model,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userMsg },
+      ],
+      temperature: 0.2,
+      max_tokens: 180,
+    };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + provider.apiKey,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const bodyText = await res.text().catch(() => "");
+        const err = new Error(provider.name + " HTTP " + res.status + ": " + bodyText.slice(0, 120));
+        err.status = res.status;
+        throw err;
+      }
+
+      const data = await res.json();
+      const content = data && data.choices && data.choices[0] && data.choices[0].message
+        ? data.choices[0].message.content
+        : "";
+      const parsed = extractJsonObject(content);
+      const sanitized = sanitizeResponse(parsed);
+      if (!sanitized) {
+        throw new Error(provider.name + " returned invalid JSON");
+      }
+      return {
+        provider: provider.name,
+        model: provider.model,
+        reply: sanitized.reply,
+        action: sanitized.action,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function interpret(userText, context, playerName, stateHint) {
+    const configured = providers.filter((p) => p.apiKey.length > 0);
+    if (configured.length === 0) {
+      return {
+        ok: false,
+        reply: "AI abhi configure nahi hai. Follow, Stop, Status buttons use karo.",
+        action: { type: "NONE", args: {} },
+        error: "No AI provider key configured",
+      };
+    }
+
+    const systemPrompt = buildSystemPrompt(context || {});
+    let lastErr = null;
+
+    for (let i = 0; i < configured.length; i++) {
+      const provider = configured[i];
+      try {
+        const res = await callProvider(provider, systemPrompt, userText, playerName, stateHint);
+        return Object.assign({ ok: true }, res);
+      } catch (err) {
+        lastErr = logger.redact(err.message);
+        logger.warn("ai", "Provider " + provider.name + " failed: " + lastErr);
+      }
+    }
+
+    return {
+      ok: false,
+      reply: "AI abhi temporarily unavailable hai. Follow/Stop/Status kaam karenge.",
+      action: { type: "NONE", args: {} },
+      error: lastErr || "All AI providers failed",
+    };
+  }
+
+  return {
+    interpret,
+    getConfiguredProviders: () => providers.filter((p) => p.apiKey.length > 0).map((p) => ({
+      name: p.name,
+      model: p.model,
+    })),
+    ALLOWED_ACTIONS,
+    ALLOWED_BLOCKS,
+    ALLOWED_TOOLS,
+  };
+}
+
+module.exports = { createAiRouter, ALLOWED_ACTIONS, ALLOWED_BLOCKS, ALLOWED_TOOLS };
+  return module.exports;
+})();
+
+const { buildObservationSnapshot } = (function() {
+  const module = { exports: {} };
+  const exports = module.exports;
+function round1(val) {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.round(n * 10) / 10 : null;
+}
+
+function getInventorySummary(bot) {
+  try {
+    const items = bot.inventory && typeof bot.inventory.items === "function"
+      ? bot.inventory.items()
+      : [];
+    const counts = {};
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item || !item.name) continue;
+      counts[item.name] = (counts[item.name] || 0) + (item.count || 0);
+    }
+    return Object.keys(counts)
+      .slice(0, 18)
+      .map((name) => ({ name, count: counts[name] }));
+  } catch (_err) {
+    return [];
+  }
+}
+
+function getNearbyBlocks(bot) {
+  try {
+    if (!bot.entity || typeof bot.findBlocks !== "function") return [];
+    const interesting = [
+      "oak_log",
+      "birch_log",
+      "spruce_log",
+      "chest",
+      "crafting_table",
+      "furnace",
+      "coal_ore",
+      "iron_ore",
+      "water",
+      "lava",
+    ];
+    const ids = [];
+    const blocksByName = bot.registry && bot.registry.blocksByName;
+    if (!blocksByName) return [];
+    for (let i = 0; i < interesting.length; i++) {
+      const b = blocksByName[interesting[i]];
+      if (b && typeof b.id === "number") ids.push(b.id);
+    }
+    if (!ids.length) return [];
+
+    const positions = bot.findBlocks({
+      matching: ids,
+      maxDistance: 12,
+      count: 10,
+    });
+    const out = [];
+    for (let i = 0; i < positions.length; i++) {
+      const p = positions[i];
+      const block = bot.blockAt(p);
+      if (!block) continue;
+      out.push({
+        name: block.name,
+        distance: round1(bot.entity.position.distanceTo(p)),
+      });
+    }
+    out.sort((a, b) => (a.distance || 99) - (b.distance || 99));
+    return out.slice(0, 8);
+  } catch (_err) {
+    return [];
+  }
+}
+
+function getNearbyEntities(bot) {
+  try {
+    if (!bot.entity || !bot.entities) return [];
+    const pos = bot.entity.position;
+    const out = [];
+    const keys = Object.keys(bot.entities);
+    for (let i = 0; i < keys.length; i++) {
+      const e = bot.entities[keys[i]];
+      if (!e || !e.position || e === bot.entity) continue;
+      const dist = pos.distanceTo(e.position);
+      if (dist > 16) continue;
+      out.push({
+        type: e.name || e.type || "entity",
+        label: e.username || e.displayName || e.name || "entity",
+        distance: round1(dist),
+      });
+    }
+    out.sort((a, b) => (a.distance || 99) - (b.distance || 99));
+    return out.slice(0, 8);
+  } catch (_err) {
+    return [];
+  }
+}
+
+function buildObservationSnapshot(bot, taskStatus) {
+  const base = {
+    source: "mineflayer_structured",
+    isVideo: false,
+    timestamp: new Date().toISOString(),
+    connected: Boolean(bot && bot.entity),
+    task: taskStatus || { state: "idle", type: null },
+  };
+
+  if (!bot || !bot.entity) {
+    return base;
+  }
+
+  const pos = bot.entity.position;
+  let biomeName = null;
+  try {
+    const block = bot.blockAt(pos);
+    if (block && block.biome && block.biome.name) {
+      biomeName = block.biome.name;
+    }
+  } catch (_err) {
+    biomeName = null;
+  }
+
+  return Object.assign(base, {
+    position: {
+      x: round1(pos.x),
+      y: round1(pos.y),
+      z: round1(pos.z),
+    },
+    yaw: round1(bot.entity.yaw),
+    pitch: round1(bot.entity.pitch),
+    dimension: (bot.game && bot.game.dimension) ? String(bot.game.dimension) : "overworld",
+    biome: biomeName,
+    health: typeof bot.health === "number" ? round1(bot.health) : null,
+    food: typeof bot.food === "number" ? round1(bot.food) : null,
+    oxygen: typeof bot.oxygenLevel === "number" ? round1(bot.oxygenLevel) : null,
+    inWater: Boolean(bot.entity.isInWater),
+    onGround: Boolean(bot.entity.onGround),
+    heldItem: bot.heldItem ? bot.heldItem.name : "empty",
+    inventory: getInventorySummary(bot),
+    nearbyBlocks: getNearbyBlocks(bot),
+    nearbyEntities: getNearbyEntities(bot),
+  });
+}
+
+module.exports = { buildObservationSnapshot };
+  return module.exports;
+})();
+
+const { createTaskManager } = (function() {
+  const module = { exports: {} };
+  const exports = module.exports;
+const pathfinderMod = require("mineflayer-pathfinder");
+const { Movements, goals } = pathfinderMod;
+
+const ESSENTIAL_ITEMS = [
+  "wooden_pickaxe",
+  "stone_pickaxe",
+  "iron_pickaxe",
+  "wooden_axe",
+  "stone_axe",
+  "wooden_shovel",
+  "stone_shovel",
+  "torch",
+  "bread",
+  "cooked_beef",
+  "cooked_porkchop",
+  "cooked_chicken",
+  "apple",
+  "crafting_table",
+];
+
+function createTaskManager(options) {
+  const getBot = options.getBot;
+  const logger = options.logger;
+  const memory = options.memory;
+  const onAlert = options.onAlert || (() => {});
+  const onChatReply = options.onChatReply || (() => {});
+
+  let current = {
+    id: 0,
+    state: "idle", // idle | running | cancelling | completed | failed
+    type: null,
+    target: null,
+    progress: "",
+    startedAt: null,
+    deadlineAt: null,
+    cancelFlag: false,
+    lastError: null,
+  };
+
+  let activeTimer = null;
+
+  function configureMovements(bot) {
+    if (!bot || !bot.pathfinder) return;
+    const movements = new Movements(bot);
+    movements.canDig = false; // Never enable unrestricted terrain digging
+    movements.allow1by1towers = false;
+    movements.allowParkour = false;
+    movements.maxDropDown = 3;
+    movements.scafoldingBlocks = [];
+    bot.pathfinder.setMovements(movements);
+  }
+
+  function clearActiveTimer() {
+    if (activeTimer) {
+      clearTimeout(activeTimer);
+      activeTimer = null;
+    }
+  }
+
+  function stopBotControls(bot) {
+    if (!bot) return;
+    try {
+      if (bot.pathfinder && typeof bot.pathfinder.setGoal === "function") {
+        bot.pathfinder.setGoal(null);
+      }
+    } catch (_err) {
+      // ignore
+    }
+    try {
+      if (typeof bot.clearControlStates === "function") {
+        bot.clearControlStates();
+      }
+    } catch (_err) {
+      // ignore
+    }
+  }
+
+  function cancelTask(reason) {
+    clearActiveTimer();
+    const bot = getBot();
+    stopBotControls(bot);
+
+    if (current.state === "running" || current.state === "cancelling") {
+      current.cancelFlag = true;
+      current.state = "idle";
+      current.progress = "Cancelled (" + String(reason || "user_requested") + ")";
+      current.lastError = null;
+      current.type = null;
+      current.target = null;
+      logger.info("task", "Task cancelled: " + (reason || "user_requested"));
+      return true;
+    }
+    return false;
+  }
+
+  function startTask(type, target, durationMs) {
+    cancelTask("replaced");
+    const now = Date.now();
+    current = {
+      id: current.id + 1,
+      state: "running",
+      type,
+      target: target || null,
+      progress: "Starting " + type,
+      startedAt: now,
+      deadlineAt: now + (durationMs || 90000),
+      cancelFlag: false,
+      lastError: null,
+    };
+    const taskId = current.id;
+    activeTimer = setTimeout(() => {
+      if (current.id === taskId && current.state === "running") {
+        const bot = getBot();
+        stopBotControls(bot);
+        current.state = "failed";
+        current.progress = "Timed out";
+        current.lastError = "Task deadline reached";
+        onAlert("task", "Task " + type + " timed out.");
+      }
+    }, durationMs || 90000);
+    return taskId;
+  }
+
+  function finishTask(taskId, ok, message) {
+    if (current.id !== taskId) return;
+    clearActiveTimer();
+    const bot = getBot();
+    stopBotControls(bot);
+    current.state = ok ? "completed" : "failed";
+    current.progress = message;
+    current.lastError = ok ? null : message;
+    if (!ok) {
+      onAlert("task", message);
+    }
+  }
+
+  function isCancelled(taskId) {
+    return current.id !== taskId || current.cancelFlag || current.state !== "running";
+  }
+
+  function findPlayerEntity(bot, playerName) {
+    if (!bot || !bot.players) return null;
+    if (playerName && bot.players[playerName] && bot.players[playerName].entity) {
+      return bot.players[playerName].entity;
+    }
+    const keys = Object.keys(bot.players);
+    for (let i = 0; i < keys.length; i++) {
+      const name = keys[i];
+      if (bot.username && name === bot.username) continue;
+      const p = bot.players[name];
+      if (p && p.entity) return p.entity;
+    }
+    return null;
+  }
+
+  function startFollow(playerName) {
+    const bot = getBot();
+    if (!bot || !bot.entity) {
+      return { ok: false, reply: "Main abhi server se connected nahi hoon." };
+    }
+    const targetEntity = findPlayerEntity(bot, playerName);
+    if (!targetEntity) {
+      return { ok: false, reply: "Aap abhi mere paas ya loaded range mein nahi ho." };
+    }
+    configureMovements(bot);
+    startTask("FOLLOW", targetEntity.username || playerName || "player", 5 * 60 * 1000);
+    current.progress = "Following " + (targetEntity.username || "player");
+    try {
+      const goal = new goals.GoalFollow(targetEntity, 2);
+      bot.pathfinder.setGoal(goal, true);
+      logger.info("task", "Following " + (targetEntity.username || "player"));
+      return { ok: true, reply: "Aa raha hoon, follow kar raha hoon!" };
+    } catch (err) {
+      finishTask(current.id, false, "Follow failed: " + err.message);
+      return { ok: false, reply: "Follow karne mein error aaya." };
+    }
+  }
+
+  function startGotoLocation(locName) {
+    const bot = getBot();
+    if (!bot || !bot.entity) {
+      return { ok: false, reply: "Main abhi server se connected nahi hoon." };
+    }
+    const loc = memory.getLocation(locName);
+    if (!loc) {
+      return { ok: false, reply: "'" + locName + "' location saved nahi hai." };
+    }
+    const botDim = (bot.game && bot.game.dimension) ? String(bot.game.dimension) : "overworld";
+    if (loc.dimension && loc.dimension !== botDim) {
+      return { ok: false, reply: "Yeh location alag dimension (" + loc.dimension + ") mein hai." };
+    }
+
+    configureMovements(bot);
+    const taskId = startTask("GOTO_LOCATION", loc.name, 120000);
+    current.progress = "Going to " + loc.name + " (" + loc.x + ", " + loc.y + ", " + loc.z + ")";
+    try {
+      const goal = new goals.GoalNear(loc.x, loc.y, loc.z, 2);
+      bot.pathfinder.setGoal(goal, false);
+      const checkInterval = setInterval(() => {
+        if (isCancelled(taskId)) {
+          clearInterval(checkInterval);
+          return;
+        }
+        const b = getBot();
+        if (!b || !b.entity) {
+          clearInterval(checkInterval);
+          finishTask(taskId, false, "Disconnected while navigating");
+          return;
+        }
+        const dist = b.entity.position.distanceTo({ x: loc.x, y: loc.y, z: loc.z });
+        current.progress = "Distance to " + loc.name + ": " + Math.round(dist) + " blocks";
+        if (dist <= 3) {
+          clearInterval(checkInterval);
+          finishTask(taskId, true, "Reached " + loc.name);
+          onChatReply(loc.name + " pahunch gaya!");
+        }
+      }, 1500);
+      return { ok: true, reply: loc.name + " ki taraf jaa raha hoon." };
+    } catch (err) {
+      finishTask(taskId, false, "Navigation failed: " + err.message);
+      return { ok: false, reply: "Wahan jaane ka path nahi mila." };
+    }
+  }
+
+  function startGather(blockName, count) {
+    const bot = getBot();
+    if (!bot || !bot.entity) {
+      return { ok: false, reply: "Main abhi server se connected nahi hoon." };
+    }
+    const blockDef = bot.registry && bot.registry.blocksByName
+      ? bot.registry.blocksByName[blockName]
+      : null;
+    if (!blockDef) {
+      return { ok: false, reply: "Unknown block: " + blockName };
+    }
+    const targetCount = Math.max(1, Math.min(32, Number(count) || 8));
+    const taskId = startTask("GATHER_BLOCKS", blockName + " x" + targetCount, 120000);
+    current.progress = "Searching " + blockName + " (0/" + targetCount + ")";
+
+    (async () => {
+      let gathered = 0;
+      try {
+        while (gathered < targetCount && !isCancelled(taskId)) {
+          const b = getBot();
+          if (!b || !b.entity) {
+            finishTask(taskId, false, "Disconnected while gathering");
+            return;
+          }
+          if (b.inventory && b.inventory.emptySlotCount() <= 1) {
+            onAlert("inventory", "Inventory full while gathering " + blockName);
+            finishTask(taskId, false, "Inventory full after " + gathered + "/" + targetCount);
+            onChatReply("Inventory bhar gayi! " + gathered + " gather kiye.");
+            return;
+          }
+          const block = b.findBlock({
+            matching: blockDef.id,
+            maxDistance: 24,
+          });
+          if (!block) {
+            finishTask(taskId, gathered > 0, gathered > 0
+              ? ("Gathered " + gathered + "/" + targetCount + "; none nearby")
+              : ("No " + blockName + " found nearby"));
+            onChatReply(gathered > 0
+              ? (gathered + " " + blockName + " mil gaye, aur paas mein nahi hain.")
+              : ("Paas mein " + blockName + " nahi mila."));
+            return;
+          }
+
+          configureMovements(b);
+          await b.pathfinder.goto(new goals.GoalNear(block.position.x, block.position.y, block.position.z, 2));
+          if (isCancelled(taskId)) return;
+
+          const liveBlock = b.blockAt(block.position);
+          if (!liveBlock || liveBlock.id !== blockDef.id) continue;
+          if (!b.canDigBlock(liveBlock)) {
+            finishTask(taskId, false, "Cannot safely dig " + blockName + " (check tool)");
+            onChatReply(blockName + " todne ke liye sahi tool nahi hai.");
+            return;
+          }
+          await b.dig(liveBlock);
+          gathered += 1;
+          current.progress = "Gathered " + blockName + " (" + gathered + "/" + targetCount + ")";
+        }
+
+        if (!isCancelled(taskId)) {
+          finishTask(taskId, true, "Gathered " + gathered + " " + blockName);
+          memory.updateSummary("Gathered " + gathered + " " + blockName + ".");
+          onChatReply("Done! " + gathered + " " + blockName + " gather kar liye.");
+        }
+      } catch (err) {
+        if (!isCancelled(taskId)) {
+          finishTask(taskId, false, "Gather failed: " + err.message);
+          onChatReply("Gather karte waqt ruk gaya: " + err.message);
+        }
+      }
+    })();
+
+    return { ok: true, reply: targetCount + " " + blockName + " dhoondh raha hoon." };
+  }
+
+  function startStoreItems(locName) {
+    const bot = getBot();
+    if (!bot || !bot.entity) {
+      return { ok: false, reply: "Main abhi server se connected nahi hoon." };
+    }
+    const loc = memory.getLocation(locName || "chest") || memory.getLocation("home");
+    if (!loc) {
+      onAlert("chest", "No saved chest/home location for storing items.");
+      return { ok: false, reply: "Pehle 'save chest' karke chest location save karo." };
+    }
+
+    const taskId = startTask("STORE_ITEMS", loc.name, 90000);
+    current.progress = "Heading to chest near " + loc.name;
+
+    (async () => {
+      try {
+        const b = getBot();
+        configureMovements(b);
+        await b.pathfinder.goto(new goals.GoalNear(loc.x, loc.y, loc.z, 3));
+        if (isCancelled(taskId)) return;
+
+        const chestDef = b.registry && b.registry.blocksByName ? b.registry.blocksByName.chest : null;
+        const chestBlock = chestDef
+          ? b.findBlock({ matching: chestDef.id, maxDistance: 6 })
+          : null;
+        if (!chestBlock) {
+          onAlert("chest", "No chest block found near " + loc.name);
+          finishTask(taskId, false, "Missing chest near " + loc.name);
+          onChatReply("Wahan koi chest nahi mili.");
+          return;
+        }
+
+        const chest = await b.openContainer(chestBlock);
+        let deposited = 0;
+        const items = b.inventory.items();
+        for (let i = 0; i < items.length; i++) {
+          if (isCancelled(taskId)) break;
+          const item = items[i];
+          if (!item || ESSENTIAL_ITEMS.indexOf(item.name) !== -1) continue;
+          try {
+            await chest.deposit(item.type, null, item.count);
+            deposited += item.count;
+          } catch (_err) {
+            onAlert("chest", "Chest might be full while storing " + item.name);
+            break;
+          }
+        }
+        chest.close();
+        if (!isCancelled(taskId)) {
+          finishTask(taskId, true, "Stored " + deposited + " items in chest");
+          onChatReply(deposited > 0
+            ? (deposited + " items chest mein rakh diye!")
+            : "Rakhne ke liye extra items nahi the.");
+        }
+      } catch (err) {
+        if (!isCancelled(taskId)) {
+          finishTask(taskId, false, "Store failed: " + err.message);
+          onChatReply("Chest mein store nahi kar paya.");
+        }
+      }
+    })();
+
+    return { ok: true, reply: "Chest ke paas jaake items rakh raha hoon." };
+  }
+
+  function startCraftBasic(itemName, count) {
+    const bot = getBot();
+    if (!bot || !bot.entity) {
+      return { ok: false, reply: "Main abhi server se connected nahi hoon." };
+    }
+    const itemDef = bot.registry && bot.registry.itemsByName
+      ? bot.registry.itemsByName[itemName]
+      : null;
+    if (!itemDef) {
+      return { ok: false, reply: "Unknown item: " + itemName };
+    }
+    const qty = Math.max(1, Math.min(4, Number(count) || 1));
+    const tableDef = bot.registry && bot.registry.blocksByName
+      ? bot.registry.blocksByName.crafting_table
+      : null;
+    const craftingTable = tableDef
+      ? bot.findBlock({ matching: tableDef.id, maxDistance: 6 })
+      : null;
+
+    const recipes = bot.recipesFor(itemDef.id, null, qty, craftingTable || null);
+    if (!recipes || !recipes.length) {
+      return { ok: false, reply: itemName + " ke liye materials ya crafting table kam hain." };
+    }
+
+    const taskId = startTask("CRAFT_BASIC_TOOLS", itemName + " x" + qty, 30000);
+    current.progress = "Crafting " + itemName;
+    bot.craft(recipes[0], qty, craftingTable || null)
+      .then(() => {
+        if (!isCancelled(taskId)) {
+          finishTask(taskId, true, "Crafted " + qty + " " + itemName);
+          onChatReply(qty + " " + itemName + " craft ho gaya!");
+        }
+      })
+      .catch((err) => {
+        if (!isCancelled(taskId)) {
+          finishTask(taskId, false, "Craft failed: " + err.message);
+          onChatReply("Craft nahi ho paya: " + err.message);
+        }
+      });
+
+    return { ok: true, reply: itemName + " craft kar raha hoon." };
+  }
+
+  function getStatus() {
+    return {
+      id: current.id,
+      state: current.state,
+      type: current.type,
+      target: current.target,
+      progress: current.progress,
+      startedAt: current.startedAt ? new Date(current.startedAt).toISOString() : null,
+      lastError: current.lastError,
+    };
+  }
+
+  return {
+    configureMovements,
+    startFollow,
+    startGotoLocation,
+    startGather,
+    startStoreItems,
+    startCraftBasic,
+    cancelTask,
+    getStatus,
+    isRunning: () => current.state === "running",
+  };
+}
+
+module.exports = { createTaskManager };
+  return module.exports;
+})();
+
+const { createSurvivalMonitor } = (function() {
+  const module = { exports: {} };
+  const exports = module.exports;
+function createSurvivalMonitor(options) {
+  const getBot = options.getBot;
+  const taskManager = options.taskManager;
+  const logger = options.logger;
+
+  const alerts = [];
+  const lastAlertAt = {};
+  let lastPos = null;
+  let stuckSince = null;
+  let timer = null;
+
+  function addAlert(category, message, cooldownMs) {
+    const key = category + ":" + message;
+    const now = Date.now();
+    const cd = cooldownMs || 30000;
+    if (lastAlertAt[key] && now - lastAlertAt[key] < cd) return;
+    lastAlertAt[key] = now;
+
+    const entry = {
+      id: now + "-" + Math.floor(Math.random() * 1000),
+      time: new Date(now).toISOString(),
+      category: String(category || "info"),
+      message: String(message),
+    };
+    alerts.push(entry);
+    if (alerts.length > 25) {
+      alerts.splice(0, alerts.length - 25);
+    }
+    logger.warn("alert", "[" + entry.category + "] " + entry.message);
+  }
+
+  function check() {
+    const bot = getBot();
+    if (!bot || !bot.entity) return;
+
+    const health = typeof bot.health === "number" ? bot.health : 20;
+    const food = typeof bot.food === "number" ? bot.food : 20;
+    const oxygen = typeof bot.oxygenLevel === "number" ? bot.oxygenLevel : 20;
+    const inWater = Boolean(bot.entity.isInWater);
+
+    if (health <= 6) {
+      addAlert("health", "Low health: " + Math.round(health) + "/20", 20000);
+      if (taskManager.isRunning()) {
+        taskManager.cancelTask("low_health_interrupt");
+      }
+    }
+    if (food <= 6) {
+      addAlert("food", "Low food: " + Math.round(food) + "/20", 30000);
+    }
+    if (inWater && oxygen <= 6) {
+      addAlert("oxygen", "Low oxygen in water: " + Math.round(oxygen) + "/20", 10000);
+      try {
+        bot.setControlState("jump", true);
+        setTimeout(() => {
+          const b = getBot();
+          if (b) b.setControlState("jump", false);
+        }, 1200);
+      } catch (_err) {
+        // ignore
+      }
+      if (taskManager.isRunning()) {
+        taskManager.cancelTask("low_oxygen_interrupt");
+      }
+    }
+
+    // Stuck detection during active movement tasks
+    const task = taskManager.getStatus();
+    if (task.state === "running" && (task.type === "GOTO_LOCATION" || task.type === "GATHER_BLOCKS")) {
+      const pos = bot.entity.position;
+      if (lastPos) {
+        const moved = Math.hypot(pos.x - lastPos.x, pos.y - lastPos.y, pos.z - lastPos.z);
+        if (moved < 0.25) {
+          if (!stuckSince) stuckSince = Date.now();
+          if (Date.now() - stuckSince > 20000) {
+            addAlert("stuck", "Bot appears stuck during " + task.type + "; cancelling safely.", 30000);
+            taskManager.cancelTask("stuck_detected");
+            stuckSince = null;
+          }
+        } else {
+          stuckSince = null;
+        }
+      }
+      lastPos = { x: pos.x, y: pos.y, z: pos.z };
+    } else {
+      lastPos = null;
+      stuckSince = null;
+    }
+  }
+
+  function start() {
+    if (timer) return;
+    timer = setInterval(check, 2500);
+  }
+
+  function stop() {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  return {
+    start,
+    stop,
+    addAlert,
+    getAlerts: (count) => alerts.slice(-(Number(count) || 10)).reverse(),
+  };
+}
+
+module.exports = { createSurvivalMonitor };
+  return module.exports;
+})();
+
+const { createCommandGateway } = (function() {
+  const module = { exports: {} };
+  const exports = module.exports;
+function parseDeterministic(text) {
+  const lower = String(text || "").trim().toLowerCase();
+  if (!lower) return null;
+
+  if (lower === "stop" || lower === "ruk" || lower === "ruko" || lower === "cancel") {
+    return { action: { type: "STOP", args: {} }, reply: "Theek hai, ruk gaya!" };
+  }
+  if (lower === "follow" || lower === "follow me" || lower === "aa jao" || lower === "peeche aa") {
+    return { action: { type: "FOLLOW", args: {} }, reply: "Aa raha hoon!" };
+  }
+  if (lower === "status" || lower === "kya haal hai" || lower === "state") {
+    return { action: { type: "STATUS", args: {} }, reply: null };
+  }
+  if (lower === "save home" || lower === "home save karo" || lower === "save base") {
+    const name = lower.indexOf("base") !== -1 ? "base" : "home";
+    return { action: { type: "SAVE_LOCATION", args: { name } }, reply: null };
+  }
+  if (lower === "save chest" || lower === "chest save karo") {
+    return { action: { type: "SAVE_LOCATION", args: { name: "chest" } }, reply: null };
+  }
+  if (lower === "store items" || lower === "store" || lower === "items rakh do") {
+    return { action: { type: "STORE_ITEMS", args: { location: "chest" } }, reply: null };
+  }
+  if (lower === "gather wood" || lower === "wood lao" || lower === "lakdi lao") {
+    return { action: { type: "GATHER_BLOCKS", args: { block: "oak_log", count: 8 } }, reply: null };
+  }
+  return null;
+}
+
+function createCommandGateway(options) {
+  const getBot = options.getBot;
+  const aiRouter = options.aiRouter;
+  const taskManager = options.taskManager;
+  const memory = options.memory;
+  const logger = options.logger;
+
+  function buildStatusReply() {
+    const bot = getBot();
+    if (!bot || !bot.entity) return "Abhi Minecraft server se disconnected hoon.";
+    const p = bot.entity.position;
+    const h = typeof bot.health === "number" ? Math.round(bot.health) : "?";
+    const f = typeof bot.food === "number" ? Math.round(bot.food) : "?";
+    const t = taskManager.getStatus();
+    const taskPart = t.state === "running" ? t.type : "idle";
+    return "HP " + h + "/20, Food " + f + "/20, Pos " + Math.round(p.x) + "," + Math.round(p.y) + "," + Math.round(p.z) + " (" + taskPart + ")";
+  }
+
+  async function executeAction(action, playerName, aiReply) {
+    const type = action.type;
+    const args = action.args || {};
+
+    if (type === "NONE") {
+      return { accepted: true, reply: aiReply || "Haan bolo!" };
+    }
+    if (type === "STOP" || type === "CANCEL_TASK") {
+      taskManager.cancelTask("user_requested");
+      return { accepted: true, reply: aiReply || "Theek hai, ruk gaya!" };
+    }
+    if (type === "STATUS") {
+      return { accepted: true, reply: buildStatusReply() };
+    }
+    if (type === "FOLLOW") {
+      const res = taskManager.startFollow(playerName);
+      return { accepted: res.ok, reply: res.ok ? (aiReply || res.reply) : res.reply };
+    }
+    if (type === "SAVE_LOCATION") {
+      const bot = getBot();
+      if (!bot || !bot.entity) {
+        return { accepted: false, reply: "Abhi connected nahi hoon, location save nahi hui." };
+      }
+      const pos = bot.entity.position;
+      const dim = (bot.game && bot.game.dimension) ? String(bot.game.dimension) : "overworld";
+      const res = await memory.saveLocation(args.name || "home", {
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
+        dimension: dim,
+        note: "Saved by " + (playerName || "dashboard"),
+      }, true);
+      if (res.committed) {
+        return {
+          accepted: true,
+          reply: "'" + res.saved.name + "' (" + res.saved.x + "," + res.saved.y + "," + res.saved.z + ") permanently save ho gaya!",
+        };
+      }
+      return {
+        accepted: true,
+        reply: "'" + res.saved.name + "' locally save hua, GitHub sync pending hai (retrying).",
+      };
+    }
+    if (type === "GOTO_LOCATION") {
+      const res = taskManager.startGotoLocation(args.name || "home");
+      return { accepted: res.ok, reply: res.ok ? (aiReply || res.reply) : res.reply };
+    }
+    if (type === "GATHER_BLOCKS") {
+      const res = taskManager.startGather(args.block || "oak_log", args.count || 8);
+      return { accepted: res.ok, reply: res.ok ? (aiReply || res.reply) : res.reply };
+    }
+    if (type === "STORE_ITEMS") {
+      const res = taskManager.startStoreItems(args.location || "chest");
+      return { accepted: res.ok, reply: res.ok ? (aiReply || res.reply) : res.reply };
+    }
+    if (type === "CRAFT_BASIC_TOOLS") {
+      const res = taskManager.startCraftBasic(args.item || "wooden_pickaxe", args.count || 1);
+      return { accepted: res.ok, reply: res.ok ? (aiReply || res.reply) : res.reply };
+    }
+    if (type === "REMEMBER_FACT") {
+      if (!args.text) {
+        return { accepted: false, reply: "Kya yaad rakhna hai woh clear nahi tha." };
+      }
+      const res = await memory.rememberFact(args.text, true);
+      if (res.committed) {
+        return { accepted: true, reply: "Yaad rakh liya — GitHub par save ho gaya!" };
+      }
+      return { accepted: true, reply: "Memory mein rakha hai, GitHub sync pending hai." };
+    }
+
+    return { accepted: false, reply: "Yeh action supported nahi hai." };
+  }
+
+  async function handleCommand(input) {
+    const text = String((input && input.text) || "").trim().slice(0, 300);
+    const source = String((input && input.source) || "dashboard_text");
+    const playerName = input && input.playerName ? String(input.playerName) : null;
+
+    if (!text) {
+      return { accepted: false, reply: "Empty command.", task: taskManager.getStatus() };
+    }
+
+    logger.chat(source, (playerName ? playerName + ": " : "") + text);
+
+    // 1. Deterministic fast path (0 LLM calls)
+    const det = parseDeterministic(text);
+    if (det) {
+      const result = await executeAction(det.action, playerName, det.reply);
+      return {
+        accepted: result.accepted,
+        reply: result.reply,
+        source,
+        route: "deterministic",
+        task: taskManager.getStatus(),
+      };
+    }
+
+    // 2. Single AI intent request (NVIDIA NIM -> Groq fallback)
+    const stateHint = buildStatusReply();
+    const aiRes = await aiRouter.interpret(text, memory.getPromptContext(), playerName, stateHint);
+    const result = await executeAction(aiRes.action, playerName, aiRes.reply);
+    return {
+      accepted: result.accepted,
+      reply: result.reply,
+      source,
+      route: aiRes.ok ? ("ai:" + aiRes.provider) : "ai_fallback",
+      task: taskManager.getStatus(),
+    };
+  }
+
+  return { handleCommand };
+}
+
+module.exports = { createCommandGateway };
+  return module.exports;
+})();
+
 const path = require("path");
 const express = require("express");
 const mineflayer = require("mineflayer");
 const { pathfinder } = require("mineflayer-pathfinder");
 
-const { createLogger } = require("./lib/logger");
-const { createAuth, createRateLimiter } = require("./lib/auth");
-const { createMemoryManager } = require("./lib/memoryManager");
-const { createAiRouter } = require("./lib/aiRouter");
-const { buildObservationSnapshot } = require("./lib/observation");
-const { createTaskManager } = require("./lib/taskManager");
-const { createSurvivalMonitor } = require("./lib/survivalMonitor");
-const { createCommandGateway } = require("./lib/commandGateway");
 
 /* ---------- config ---------- */
 const PORT = Number(process.env.PORT) || 3000;
@@ -241,7 +2088,9 @@ app.use((_req, res, next) => {
 });
 
 // Static dashboard files
-app.use(express.static(path.join(__dirname, "public"), { maxAge: "1h" }));
+const fs = require("fs");
+const STATIC_DIR = fs.existsSync(path.join(__dirname, "public", "index.html")) ? path.join(__dirname, "public") : __dirname;
+app.use(express.static(STATIC_DIR, { maxAge: "1h" }));
 
 // Minimal public health endpoint
 app.get("/healthz", (_req, res) => {
@@ -361,7 +2210,7 @@ app.post("/memory/sync", auth.requireAuth, apiLimiter, async (_req, res) => {
 
 // SPA fallback
 app.get("*", (_req, res) => {
-  res.sendFile(path.join(__dirname, "public", "index.html"));
+  res.sendFile(path.join(STATIC_DIR, "index.html"));
 });
 
 /* ---------- crash guards & shutdown ---------- */
